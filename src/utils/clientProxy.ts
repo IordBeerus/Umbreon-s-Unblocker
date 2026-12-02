@@ -110,9 +110,12 @@ function escapeAttribute(value: string): string {
  * Prepares relayed HTML for `srcDoc`: a `<base>` so relative assets resolve against the real site, the
  * navigation shim, and no `Content-Security-Policy` meta (it would block the injected inline script).
  */
-export function buildRelayDocument(html: string, baseUrl: string): string {
+export function buildRelayDocument(
+  html: string,
+  baseUrl: string,
+  options: { navigateShim?: boolean } = {}
+): string {
   const baseTag = `<base href="${escapeAttribute(baseUrl)}">`;
-  const shim = `<script>${NAVIGATE_SHIM}<` + `/script>`;
   let doc = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
 
   if (/<head[^>]*>/i.test(doc)) {
@@ -121,11 +124,18 @@ export function buildRelayDocument(html: string, baseUrl: string): string {
     doc = `<head>${baseTag}</head>${doc}`;
   }
 
+  if (options.navigateShim === false) return doc;
+
+  const shim = `<script>${NAVIGATE_SHIM}<` + `/script>`;
   if (/<\/body>/i.test(doc)) return doc.replace(/<\/body>/i, () => `${shim}</body>`);
   return doc + shim;
 }
 
-async function fetchThroughRelays(target: string): Promise<string> {
+/**
+ * Reads a page's source: the address itself when it allows CORS (GitHub Pages always does), otherwise
+ * the public relays. Throws with the per-attempt reasons when nothing answered.
+ */
+export async function fetchThroughRelays(target: string): Promise<string> {
   const problems: string[] = [];
   const relayAttempts = relayBuilders().map((build) => {
     const url = build(target);
@@ -233,6 +243,20 @@ async function fetchYouTubePage(url: URL): Promise<RelayedPage> {
   // Through the shim as well, so card clicks and the search box relay the next page instead of
   // navigating the sandboxed frame.
   return { html: buildRelayDocument(renderYouTubeHomeOrSearchHtml({ query, videos }), url.toString()) };
+}
+
+/**
+ * Reads a standalone game file so the game can run from our own origin. Nothing is assumed about why a
+ * frame might fail: the bytes are either fetched (from the host itself when it allows CORS, else through
+ * the relays) or the call throws with the real reasons. A game is not a browsable page, so it gets the
+ * `<base>` but not the navigation shim.
+ */
+export async function fetchGameDocument(target: string): Promise<string> {
+  const body = await fetchThroughRelays(target);
+  if (!looksLikeHtml(body)) {
+    throw new Error(`${hostOf(target)} answered with something that is not an HTML page.`);
+  }
+  return buildRelayDocument(body, target, { navigateShim: false });
 }
 
 export interface RelayedPage {
