@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   BatteryCharging,
+  BatteryFull,
+  BatteryLow,
   BatteryMedium,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +17,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { DesktopPreferences } from './SystemSettingsView';
+import { describeBattery, useBatteryStatus } from '../utils/battery';
 
 export interface TaskbarWindowItem {
   id: string;
@@ -138,7 +141,16 @@ export function Taskbar({
   }, [now, calMonthOffset]);
 
   const isCentered = preferences.taskbarAlign === 'center';
-  const batteryPercent = preferences.batterySaver ? 78 : 86;
+  const battery = useBatteryStatus();
+  const batteryPercent = battery.level === null ? null : Math.round(battery.level * 100);
+  const batterySummary = describeBattery(battery);
+  const BatteryIcon = battery.charging
+    ? BatteryCharging
+    : batteryPercent !== null && batteryPercent <= 20
+    ? BatteryLow
+    : batteryPercent !== null && batteryPercent <= 70
+    ? BatteryMedium
+    : BatteryFull;
 
   return (
     <>
@@ -325,9 +337,12 @@ export function Taskbar({
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <span className="inline-flex items-center gap-1.5 font-mono-tabular" style={{ color: 'var(--text-secondary)' }}>
-              <BatteryMedium className="w-4 h-4" aria-hidden="true" />
-              <span>{batteryPercent}% remaining</span>
+            <span
+              className="inline-flex items-center gap-1.5 font-mono-tabular min-w-0"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <BatteryIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{batterySummary}</span>
             </span>
 
             <button
@@ -593,7 +608,9 @@ export function Taskbar({
             }
             onBlur={hideTooltip}
             aria-expanded={quickSettingsOpen}
-            aria-label={`Quick Settings: Wi-Fi ${preferences.wifiConnected ? 'Connected' : 'Off'}, Battery ${batteryPercent}%`}
+            aria-label={`Quick Settings: Wi-Fi ${
+              preferences.wifiConnected ? 'Connected' : 'Off'
+            }, ${batterySummary}`}
             className="h-9 px-2 rounded-md inline-flex items-center gap-2 cursor-pointer transition-colors hover:bg-black/6 dark:hover:bg-white/10"
             style={{
               backgroundColor: quickSettingsOpen ? 'var(--accent-soft)' : 'transparent',
@@ -657,7 +674,7 @@ export function Taskbar({
                 e.stopPropagation();
                 showTooltipFor(
                   e.currentTarget,
-                  `Battery: ${batteryPercent}%${preferences.batterySaver ? ' (Eco Active)' : ''}`
+                  `${batterySummary}${preferences.batterySaver ? ' (Eco active)' : ''}`
                 );
               }}
               onMouseLeave={(e) => {
@@ -669,12 +686,10 @@ export function Taskbar({
                 }
               }}
             >
-              {preferences.batterySaver ? (
-                <BatteryCharging className="w-4 h-4" />
-              ) : (
-                <BatteryMedium className="w-4 h-4" />
-              )}
-              <span className="hidden xl:inline text-[11px] font-mono-tabular">{batteryPercent}%</span>
+              <BatteryIcon className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden xl:inline text-[11px] font-mono-tabular">
+                {batteryPercent === null ? '—' : `${batteryPercent}%`}
+              </span>
             </span>
           </button>
 

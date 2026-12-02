@@ -214,6 +214,10 @@ export default function App() {
   const [focusOrder, setFocusOrder] = useState<string[]>([]);
   const [openedAtById, setOpenedAtById] = useState<Record<string, number>>({});
 
+  // Windows keyboard habits: Alt+Tab cycles the open windows, Alt+F4 closes the focused one.
+  const [windowSwitcher, setWindowSwitcher] = useState<{ ids: string[]; index: number } | null>(null);
+  const windowSwitcherRef = useRef<{ ids: string[]; index: number } | null>(null);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
@@ -441,6 +445,64 @@ export default function App() {
     window.addEventListener('keydown', onTaskMgrShortcut);
     return () => window.removeEventListener('keydown', onTaskMgrShortcut);
   }, [openAppWindow]);
+
+  useEffect(() => {
+    windowSwitcherRef.current = windowSwitcher;
+  }, [windowSwitcher]);
+
+  /** Most recently used first, which is the order Alt+Tab cycles through. */
+  const windowRecencyOrder = useCallback(() => {
+    const known = new Set(windows.map((w) => w.id));
+    const recent = [...focusOrder].reverse().filter((id) => known.has(id));
+    for (const win of windows) {
+      if (!recent.includes(win.id)) recent.push(win.id);
+    }
+    return recent;
+  }, [windows, focusOrder]);
+
+  useEffect(() => {
+    const commitSwitcher = () => {
+      const current = windowSwitcherRef.current;
+      windowSwitcherRef.current = null;
+      setWindowSwitcher(null);
+      if (!current) return;
+      const id = current.ids[current.index];
+      if (id) focusWindow(id);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Tab' && ev.altKey) {
+        ev.preventDefault();
+        const order = windowRecencyOrder();
+        if (order.length === 0) return;
+        setWindowSwitcher((prev) => {
+          if (!prev) return { ids: order, index: order.length > 1 ? 1 : 0 };
+          const step = ev.shiftKey ? -1 : 1;
+          const ids = order.length === prev.ids.length ? order : prev.ids;
+          return { ids, index: ((prev.index + step) % ids.length + ids.length) % ids.length };
+        });
+        return;
+      }
+      if (ev.key === 'F4' && ev.altKey) {
+        ev.preventDefault();
+        const topId = focusOrder[focusOrder.length - 1];
+        if (topId) closeWindow(topId);
+      }
+    };
+
+    const onKeyUp = (ev: KeyboardEvent) => {
+      if (ev.key === 'Alt') commitSwitcher();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', commitSwitcher);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', commitSwitcher);
+    };
+  }, [windowRecencyOrder, focusOrder, focusWindow, closeWindow]);
 
   const handleTaskbarWindowClick = useCallback(
     (id: string) => {
@@ -1009,6 +1071,50 @@ export default function App() {
           setPanicActive(true);
         }}
       />
+
+      {/* Alt+Tab window switcher */}
+      {windowSwitcher && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center pointer-events-none p-4">
+          <div
+            role="dialog"
+            aria-label="Switch windows"
+            className="rounded-2xl border p-3 flex items-center gap-2 max-w-[min(92vw,880px)] overflow-x-auto backdrop-blur-xl"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            {windowSwitcher.ids.map((id, index) => {
+              const win = windows.find((w) => w.id === id);
+              if (!win) return null;
+              const active = index === windowSwitcher.index;
+              return (
+                <div
+                  key={id}
+                  data-switcher-active={active ? 'true' : 'false'}
+                  className="w-40 shrink-0 rounded-lg border px-3 py-2.5 flex flex-col gap-1.5"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                    borderColor: active ? 'var(--accent)' : 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span
+                    className="w-4 h-4 flex items-center justify-center"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    {getWindowIcon(win.kind)}
+                  </span>
+                  <span className="text-xs font-semibold leading-tight line-clamp-2">
+                    {win.title}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <StartMenu
         open={startMenuOpen}
