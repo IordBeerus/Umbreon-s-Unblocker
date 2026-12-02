@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import type { GameCategory, GameItem } from '../types';
 import { BUILTIN_GAMES } from './builtinGames';
 import { inferCoverContentType } from './gnMathCatalog';
+import { resolveDataDir } from './dataDir';
 
 const ALLOWED_CATEGORIES: GameCategory[] = ['Arcade', 'Puzzle', 'Strategy', 'Action', 'Custom'];
 export const MAX_UPLOAD_BYTES = 600 * 1024 * 1024; // 600 MB
@@ -96,7 +97,7 @@ export class GameStore {
   private readonly uploadCoversDir: string;
   private readonly indexFile: string;
 
-  constructor(baseDir = path.resolve(process.cwd(), '.data')) {
+  constructor(baseDir = resolveDataDir()) {
     this.dataDir = baseDir;
     this.uploadsDir = path.join(this.dataDir, 'uploads');
     this.uploadCoversDir = path.join(this.dataDir, 'upload-covers');
@@ -104,9 +105,13 @@ export class GameStore {
   }
 
   private ensureDirs(): void {
-    if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
-    if (!fs.existsSync(this.uploadsDir)) fs.mkdirSync(this.uploadsDir, { recursive: true });
-    if (!fs.existsSync(this.uploadCoversDir)) fs.mkdirSync(this.uploadCoversDir, { recursive: true });
+    try {
+      if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
+      if (!fs.existsSync(this.uploadsDir)) fs.mkdirSync(this.uploadsDir, { recursive: true });
+      if (!fs.existsSync(this.uploadCoversDir)) fs.mkdirSync(this.uploadCoversDir, { recursive: true });
+    } catch {
+      // Read-only deployment filesystem: fail the upload request, not module import.
+    }
   }
 
   getUploadsDir(): string {

@@ -8,6 +8,7 @@ import {
   type FormEvent,
 } from 'react';
 import type { User } from 'firebase/auth';
+import { apiUrl } from '../utils/apiUrl';
 import {
   CheckCircle2,
   FileCode2,
@@ -114,7 +115,7 @@ export function UploadGameView({
       setSearchingCover(true);
       try {
         const idToken = await authUser.getIdToken();
-        const resp = await fetch(`/api/games/cover-search?q=${encodeURIComponent(clean)}`, {
+        const resp = await fetch(apiUrl(`/api/games/cover-search?q=${encodeURIComponent(clean)}`), {
           headers: { Authorization: `Bearer ${idToken}` },
         });
         if (!resp.ok) return;
@@ -163,7 +164,7 @@ export function UploadGameView({
     coverMode === 'none'
       ? ''
       : customCoverUrl.trim()
-      ? `/api/proxy?url=${encodeURIComponent(customCoverUrl.trim())}`
+      ? apiUrl(`/api/proxy?url=${encodeURIComponent(customCoverUrl.trim())}`)
       : activeCandidate?.previewUrl || '';
 
   const loadHtmlFile = async (file: File) => {
@@ -231,7 +232,7 @@ export function UploadGameView({
   ): Promise<{ ok: boolean; error?: string; status: number }> =>
     new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', `/api/games/upload/${encodeURIComponent(uploadId)}/chunk`);
+      xhr.open('POST', apiUrl(`/api/games/upload/${encodeURIComponent(uploadId)}/chunk`));
       xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
       xhr.setRequestHeader('X-Chunk-Offset', String(offset));
@@ -279,7 +280,7 @@ export function UploadGameView({
       const idToken = await authUser.getIdToken();
       return new Promise((resolve) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/games/upload');
+        xhr.open('POST', apiUrl('/api/games/upload'));
         xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
         xhr.setRequestHeader('Content-Type', 'application/octet-stream');
         xhr.setRequestHeader('X-Game-Title', encodeURIComponent(title));
@@ -329,7 +330,7 @@ export function UploadGameView({
     let uploadId = '';
     try {
       const startToken = await authUser.getIdToken();
-      const startRes = await fetch('/api/games/upload/start', {
+      const startRes = await fetch(apiUrl('/api/games/upload/start'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -372,7 +373,7 @@ export function UploadGameView({
         }
 
         if (!chunkOk) {
-          await fetch(`/api/games/upload/${encodeURIComponent(uploadId)}`, {
+          await fetch(apiUrl(`/api/games/upload/${encodeURIComponent(uploadId)}`), {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${await authUser.getIdToken()}` },
           }).catch(() => {});
@@ -382,7 +383,7 @@ export function UploadGameView({
 
       setUploadProgress(99);
       const finishToken = await authUser.getIdToken();
-      const finishRes = await fetch(`/api/games/upload/${encodeURIComponent(uploadId)}/finish`, {
+      const finishRes = await fetch(apiUrl(`/api/games/upload/${encodeURIComponent(uploadId)}/finish`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -400,7 +401,7 @@ export function UploadGameView({
       if (uploadId) {
         const tok = await authUser.getIdToken().catch(() => '');
         if (tok) {
-          await fetch(`/api/games/upload/${encodeURIComponent(uploadId)}`, {
+          await fetch(apiUrl(`/api/games/upload/${encodeURIComponent(uploadId)}`), {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${tok}` },
           }).catch(() => {});
@@ -434,7 +435,7 @@ export function UploadGameView({
       if (selectedFile) {
         uploadResult = await uploadFileStream(selectedFile);
       } else {
-        const res = await fetch('/api/games', {
+        const res = await fetch(apiUrl('/api/games'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

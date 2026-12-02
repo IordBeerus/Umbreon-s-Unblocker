@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Download, LogIn, LogOut, Monitor, Palette, RefreshCw, Shield, Sliders, Upload } from 'lucide-react';
 import type { CloakSettings, ThemeSettings } from '../types';
+import { apiUrl } from '../utils/apiUrl';
 import { getThemePreset } from '../utils/themes';
 import { CloakPanel } from './CloakPanel';
 import { ThemesView } from './ThemesView';
@@ -64,7 +65,7 @@ export function SystemSettingsView({
     setZipError(null);
     try {
       const idToken = await authUser.getIdToken();
-      const res = await fetch('/api/export/site.zip', {
+      const res = await fetch(apiUrl('/api/export/site.zip'), {
         headers: {
           Authorization: `Bearer ${idToken}`,
         },

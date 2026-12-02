@@ -33,8 +33,12 @@ export class ChunkedUploadManager {
   }
 
   private ensureDir(): void {
-    if (!fs.existsSync(this.uploadsDir)) {
-      fs.mkdirSync(this.uploadsDir, { recursive: true });
+    try {
+      if (!fs.existsSync(this.uploadsDir)) {
+        fs.mkdirSync(this.uploadsDir, { recursive: true });
+      }
+    } catch {
+      // Read-only deployment filesystem: the upload request reports the failure itself.
     }
   }
 

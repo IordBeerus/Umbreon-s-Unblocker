@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SearchResponse, SearchResult } from '../types';
+import { apiUrl } from '../utils/apiUrl';
 
 interface BookmarkItem {
   label: string;
@@ -98,7 +99,7 @@ function SiteFavicon({ url, size = 14 }: { url: string; size?: number }) {
 
   return (
     <img
-      src={`/api/favicon?url=${encodeURIComponent(url)}`}
+      src={apiUrl(`/api/favicon?url=${encodeURIComponent(url)}`)}
       alt=""
       width={size}
       height={size}
@@ -194,7 +195,7 @@ export function ProxyBrowserView() {
 
   const openInProxy = (targetUrl: string, tabId = activeTab.id) => {
     let clean = targetUrl.trim().replace(/^["']+|["']+$/g, '');
-    if (clean.startsWith('/api/proxy?')) {
+    if (clean.includes('/api/proxy?')) {
       try {
         const inner = new URL(clean, window.location.origin).searchParams.get('url');
         if (inner) clean = inner.trim();
@@ -247,7 +248,7 @@ export function ProxyBrowserView() {
     }));
 
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}`));
       const data = (await res.json()) as SearchResponse & { error?: string };
       if (!res.ok) {
         updateTab(tabId, (tab) => ({
@@ -739,7 +740,7 @@ export function ProxyBrowserView() {
           <iframe
             key={`${activeTab.id}-${activeUrl}-${activeTab.reloadTick}`}
             title="Proxied Web Viewport"
-            src={`/api/proxy?url=${encodeURIComponent(activeUrl)}`}
+            src={apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`)}
             onLoad={() => setIframeLoading(false)}
             className="w-full flex-1 border-0"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals"

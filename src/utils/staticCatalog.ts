@@ -1,4 +1,5 @@
 import { BUILTIN_GAMES } from '../server/builtinGames';
+import { apiUrl } from './apiUrl';
 import type { GameCategory, GameItem } from '../types';
 
 /**
@@ -183,5 +184,5 @@ export async function loadStaticCatalog(): Promise<GameItem[]> {
 
 /** Download target for a game: its own play URL when self-contained, else the server route. */
 export function gameDownloadHref(game: GameItem): string {
-  return game.playUrl ?? `/api/games/${encodeURIComponent(game.id)}/download`;
+  return game.playUrl ?? apiUrl(`/api/games/${encodeURIComponent(game.id)}/download`);
 }

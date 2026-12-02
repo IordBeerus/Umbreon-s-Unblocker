@@ -58,26 +58,39 @@ npm run build     # vite build -> dist/
 npm start         # NODE_ENV=production tsx server.ts
 ```
 
-### Deploying to GitHub Pages
+### Deployment
 
-`.github/workflows/deploy-pages.yml` builds a static site on every push to `main` and publishes it with
-GitHub's Pages actions. The build sets `VITE_STATIC=true` (the app skips `/api` and uses the bundled
-catalog) and `VITE_BASE_PATH=/<repo>/` (Pages serves the site from a sub-path).
+One Express codebase, two deployable halves:
 
-One-time setting: **Settings → Pages → Build and deployment → Source: GitHub Actions**. While the source
-is a branch, Pages serves the repo's own `index.html`, whose `/src/main.tsx` entry is never built — that is
-the blank page.
+- **API** — `api/index.ts` exports the Express app as a Vercel Node function, and `vercel.json` builds the
+  Vite client into `dist` while routing `/api/*` to that function.
+- **Frontend** — any static host. `VITE_API_BASE` points the client at a deployed API; when it is empty,
+  every `/api/...` call stays same-origin, which is what `npm run dev` and a single Node host need.
 
-What the static build can and cannot do:
+`npm run dev` runs `server.local.ts`, which adds the Vite middleware and the HTTP listener on top of the
+same app Vercel serves.
 
-| Works on Pages | Needs the Node server (`npm run dev` / `npm start`) |
-| --- | --- |
-| Desktop shell, window manager, themes, cloaking, task manager | Proxy browser, search and favicon proxy |
-| Built-in HTML5 games (bundled into the build) | Owner uploads and deletes |
-| gn-math catalog, fetched from the browser (880+ games) | Site source export (`/api/export/site.zip`) |
+#### Vercel
 
-Built-in games play from inline blob URLs and gn-math games load from `gn-math.github.io`, with covers
-from `raw.githubusercontent.com`, so no server is involved.
+Import the repository and deploy — `vercel.json` supplies the install command, build command, output
+directory and the `/api/*` rewrite, so the proxy, search, favicon, games and export routes all run there.
+
+Vercel's Node functions cap request and response bodies at 4.5 MB and have a per-plan execution timeout, so
+the largest proxied media and the 600 MB upload path are not a good fit there.
+
+#### GitHub Pages
+
+`.github/workflows/deploy-pages.yml` builds the static client and publishes it with GitHub's Pages actions.
+Set the repository variable **`VITE_API_BASE`** (Settings → Secrets and variables → Actions → Variables) to
+the Vercel URL, e.g. `https://umbreon-s-unblocker.vercel.app`, and the Pages site calls that API directly —
+the server reflects the caller's `Origin`, so the proxy, search and favicon work cross-origin.
+
+Without `VITE_API_BASE` the static build stays self-contained: the desktop, themes, cloaking and game
+library work (built-in games from blob URLs, gn-math from `gn-math.github.io`), and the proxy window says
+it needs an API host.
+
+The workflow also needs **Settings → Pages → Source: GitHub Actions**; while the source is a branch, Pages
+serves the repo's own `index.html`, whose `/src/main.tsx` entry is never built.
 
 ### Environment
 

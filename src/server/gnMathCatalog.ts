@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GameCategory, GameItem } from '../types';
+import { resolveDataDir } from './dataDir';
 import { slugifyTitle } from './gameStore';
 
 export const GNMATH_ZONES_URL = 'https://raw.githubusercontent.com/gn-math/assets/main/zones.json';
@@ -188,7 +189,7 @@ export class GnMathCatalog {
     Promise<{ buffer: Buffer; contentType: string } | null>
   >();
 
-  constructor(baseDir = path.resolve(process.cwd(), '.data')) {
+  constructor(baseDir = resolveDataDir()) {
     this.baseDir = baseDir;
     this.zonesCacheFile = path.join(this.baseDir, 'gnmath-zones.json');
     this.htmlCacheDir = path.join(this.baseDir, 'gnmath-html');
@@ -196,9 +197,13 @@ export class GnMathCatalog {
   }
 
   private ensureDirs(): void {
-    if (!fs.existsSync(this.baseDir)) fs.mkdirSync(this.baseDir, { recursive: true });
-    if (!fs.existsSync(this.htmlCacheDir)) fs.mkdirSync(this.htmlCacheDir, { recursive: true });
-    if (!fs.existsSync(this.coverCacheDir)) fs.mkdirSync(this.coverCacheDir, { recursive: true });
+    try {
+      if (!fs.existsSync(this.baseDir)) fs.mkdirSync(this.baseDir, { recursive: true });
+      if (!fs.existsSync(this.htmlCacheDir)) fs.mkdirSync(this.htmlCacheDir, { recursive: true });
+      if (!fs.existsSync(this.coverCacheDir)) fs.mkdirSync(this.coverCacheDir, { recursive: true });
+    } catch {
+      // Read-only deployment filesystem: serve without a disk cache instead of failing the request.
+    }
   }
 
   private setEntries(entries: GnMathCatalogEntry[]): void {

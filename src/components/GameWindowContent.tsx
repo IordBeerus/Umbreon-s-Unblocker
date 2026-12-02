@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import type { GameItem } from '../types';
+import { apiUrl } from '../utils/apiUrl';
 import { gameDownloadHref } from '../utils/staticCatalog';
 
 interface GameWindowContentProps {
@@ -133,7 +134,7 @@ export function GameWindowContent({ game }: GameWindowContentProps) {
           key={`${game.id}-${reloadNonce}`}
           ref={iframeRef}
           title={game.title}
-          src={game.playUrl || `/api/games/${encodeURIComponent(game.id)}/play`}
+          src={game.playUrl || apiUrl(`/api/games/${encodeURIComponent(game.id)}/play`)}
           className="w-full h-full border-0"
           allow="fullscreen; autoplay; gamepad"
           allowFullScreen

@@ -30,6 +30,7 @@ import {
   normalizeIconOrder,
   reorderDesktopIcons,
 } from './utils/desktopOrder';
+import { apiUrl, HAS_REMOTE_API, resolveApiGameAssets } from './utils/apiUrl';
 import { IS_STATIC_BUILD, loadStaticCatalog } from './utils/staticCatalog';
 import { applyThemeToDocument } from './utils/themes';
 
@@ -258,12 +259,12 @@ export default function App() {
     setLoadingGames(true);
     try {
       let nextGames: GameItem[] | null = null;
-      if (!IS_STATIC_BUILD) {
+      if (!IS_STATIC_BUILD || HAS_REMOTE_API) {
         try {
-          const res = await fetch('/api/games');
+          const res = await fetch(apiUrl('/api/games'));
           if (res.ok) {
             const data = (await res.json()) as { games: GameItem[] };
-            nextGames = data.games || [];
+            nextGames = (data.games || []).map(resolveApiGameAssets);
           }
         } catch {
           // A serverless host has no /api — fall back to the bundled catalog below.
@@ -467,7 +468,7 @@ export default function App() {
   const handleDeleteGame = async (id: string) => {
     if (!authUser || !isOwner) return;
     const idToken = await authUser.getIdToken();
-    const res = await fetch(`/api/games/${encodeURIComponent(id)}`, {
+    const res = await fetch(apiUrl(`/api/games/${encodeURIComponent(id)}`), {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -911,21 +912,29 @@ export default function App() {
               )}
 
               {win.kind === 'proxy' &&
-                (IS_STATIC_BUILD ? (
+                (IS_STATIC_BUILD && !HAS_REMOTE_API ? (
                   <div className="p-6 sm:p-8 w-full max-w-2xl">
                     <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
                       Proxy browser needs the Node server
                     </h2>
                     <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
                       This page is a static build, so the search, proxy and favicon endpoints behind
-                      this window are not deployed. Run{' '}
+                      this window are not reachable. Run{' '}
                       <code
                         className="px-1 rounded"
                         style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
                       >
                         npm run dev
                       </code>{' '}
-                      locally, or host the Express server to use it. The game library works here.
+                      locally, or rebuild with{' '}
+                      <code
+                        className="px-1 rounded"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+                      >
+                        VITE_API_BASE
+                      </code>{' '}
+                      pointing at a deployed API (the Vercel project) to turn it on. The game library
+                      works here either way.
                     </p>
                   </div>
                 ) : (
@@ -941,7 +950,7 @@ export default function App() {
                   onSignIn={handleSignInOwner}
                   onSignOut={handleSignOutOwner}
                   onGameUploaded={(newGame) => {
-                    setGames((prev) => [newGame, ...prev]);
+                    setGames((prev) => [resolveApiGameAssets(newGame), ...prev]);
                   }}
                   onPlayGame={launchGameWindow}
                 />

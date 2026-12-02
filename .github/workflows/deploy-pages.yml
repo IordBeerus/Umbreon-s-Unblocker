@@ -32,6 +32,9 @@ jobs:
         env:
           VITE_STATIC: 'true'
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          # Optional: point the static site at a deployed API (e.g. the Vercel URL) so the
+          # proxy/search/favicon windows work. Set it as a repository variable named VITE_API_BASE.
+          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
 
       - uses: actions/configure-pages@v5
 
