@@ -19,12 +19,18 @@ export const CLIENT_RELAY_ENABLED = IS_STATIC_BUILD && !HAS_REMOTE_API;
  */
 const RELAY_TIMEOUT_MS = 25000;
 
-const RELAYS: ((target: string) => string)[] = [
-  // corsfix takes the address unencoded and only answers browser requests, which is exactly what this is.
-  (target) => `https://proxy.corsfix.com/?${target}`,
-  (target) => `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
-  (target) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(target)}`,
-];
+const corsfixRelay = (target: string) => `https://proxy.corsfix.com/?${target}`;
+const allOriginsRelay = (target: string) =>
+  `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`;
+const codeTabsRelay = (target: string) =>
+  `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(target)}`;
+
+function relayBuilders(): ((target: string) => string)[] {
+  // corsfix takes the address unencoded but only answers requests carrying a real Origin, which a
+  // file:// page cannot send, so it is skipped there.
+  const fromDisk = typeof window !== 'undefined' && window.location.protocol === 'file:';
+  return fromDisk ? [allOriginsRelay, codeTabsRelay] : [corsfixRelay, allOriginsRelay, codeTabsRelay];
+}
 
 /**
  * Runs inside the relayed page. There is no server rewriting its links, so clicks and GET form
@@ -86,7 +92,7 @@ export function buildRelayDocument(html: string, baseUrl: string): string {
 
 async function fetchThroughRelays(target: string): Promise<string> {
   const problems: string[] = [];
-  const relayAttempts = RELAYS.map((build) => {
+  const relayAttempts = relayBuilders().map((build) => {
     const url = build(target);
     return { host: hostOf(url), url };
   });
@@ -143,6 +149,23 @@ function youTubeHost(url: URL): boolean {
 }
 
 /**
+ * The deployed site's player page: a plain https origin for YouTube, which refuses to play an embed whose
+ * own page is a `file://` document or `http://127.0.0.1` ("error 153", "This video is unavailable").
+ */
+const PUBLIC_PLAYER_URL = 'https://iordbeerus.github.io/Umbreon-s-Unblocker/player.html';
+
+function youTubePlayerUrl(videoId: string): string {
+  const params = 'autoplay=1&rel=0&modestbranding=1';
+  const embed = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params}`;
+
+  const { protocol, hostname } = window.location;
+  const playableOrigin = (protocol === 'http:' || protocol === 'https:') && hostname !== '127.0.0.1';
+  if (playableOrigin) return embed;
+
+  return `${PUBLIC_PLAYER_URL}?v=${encodeURIComponent(videoId)}`;
+}
+
+/**
  * YouTube cannot be relayed as-is (its page needs its own scripts and a logged-in, unblocked origin), so a
  * watch address plays through the youtube-nocookie player in the viewport itself, and browse/search pages
  * are rebuilt into the app's own results page, whose links and search box come back through the shim.
@@ -152,11 +175,7 @@ async function fetchYouTubePage(url: URL): Promise<RelayedPage> {
 
   if (videoId) {
     // Loaded as the viewport's own src: an embed nested in a sandboxed srcDoc frame is refused by YouTube.
-    return {
-      embedUrl: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
-        videoId
-      )}?autoplay=1&rel=0&modestbranding=1`,
-    };
+    return { embedUrl: youTubePlayerUrl(videoId) };
   }
 
   const query = url.pathname === '/results' ? (url.searchParams.get('search_query') || '').trim() : '';

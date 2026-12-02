@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>YouTube player</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      Loaded by the single-file arcade (umbreons-arcade.html) for YouTube addresses. YouTube refuses to
+      play an embed whose page is a file:// document or http://127.0.0.1 (it answers error 153 / "This
+      video is unavailable"), and this page supplies the plain https origin it wants instead.
+    -->
+    <iframe
+      id="player"
+      title="YouTube video player"
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+      allowfullscreen
+    ></iframe>
+    <script>
+      var id = new URLSearchParams(location.search).get('v') || '';
+      var player = document.getElementById('player');
+      if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+        player.src =
+          'https://www.youtube-nocookie.com/embed/' +
+          id +
+          '?autoplay=1&rel=0&modestbranding=1';
+      }
+    </script>
+  </body>
+</html>
