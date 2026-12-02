@@ -41,15 +41,15 @@ owner-only upload pipeline.
 Requires Node 20 or newer (verified on Node 24.19.0).
 
 ```bash
-npm install --legacy-peer-deps
+npm install
 npm run dev
 ```
 
 Open <http://localhost:3000>.
 
-> `npm install` without `--legacy-peer-deps` fails with `ERESOLVE`: `package.json` pins
-> `esbuild ^0.25.0` as a dev dependency while Vite 8 declares an optional peer of `esbuild ^0.27 || ^0.28`.
-> The legacy-peer-deps install resolves cleanly — `npm run lint` and the test suite both pass after it.
+> The `esbuild` dev dependency is pinned to `^0.28.0` to match the optional peer range Vite 8 declares.
+> An older `^0.25.0` pin made plain `npm install` fail with `ERESOLVE` on Vercel and in CI, before any
+> build step ran.
 
 Production:
 
