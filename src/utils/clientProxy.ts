@@ -17,21 +17,29 @@ export const CLIENT_RELAY_ENABLED = IS_STATIC_BUILD && !HAS_REMOTE_API;
  * Public relays are slow: allorigins needs ~20 s on some origins, and a relay that hangs must not block
  * the next one.
  */
-const RELAY_TIMEOUT_MS = 25000;
+const RELAY_TIMEOUT_MS = 10000;
 
-const ALL_ORIGINS_RAW = 'https://api.allorigins.win/raw?url=';
+/** Prefix form of the primary relay, also used inside relayed pages to rewrite their own requests. */
+const RELAY_PREFIX = 'https://cors-get-proxy.sirjosh.workers.dev/?url=';
 
+const corsGetProxyRelay = (target: string) => `${RELAY_PREFIX}${encodeURIComponent(target)}`;
 const corsfixRelay = (target: string) => `https://proxy.corsfix.com/?${target}`;
 const allOriginsRelay = (target: string) =>
   `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`;
 const codeTabsRelay = (target: string) =>
   `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(target)}`;
 
+/**
+ * Free CORS relays rot: corsfix now answers 403, allorigins 500/522 and codetabs 522, so the working
+ * relay goes first and the old ones stay behind it in case they recover (or the first one rate-limits).
+ */
 function relayBuilders(): ((target: string) => string)[] {
   // corsfix takes the address unencoded but only answers requests carrying a real Origin, which a
   // file:// page cannot send, so it is skipped there.
   const fromDisk = typeof window !== 'undefined' && window.location.protocol === 'file:';
-  return fromDisk ? [allOriginsRelay, codeTabsRelay] : [corsfixRelay, allOriginsRelay, codeTabsRelay];
+  return fromDisk
+    ? [corsGetProxyRelay, allOriginsRelay, codeTabsRelay]
+    : [corsGetProxyRelay, corsfixRelay, allOriginsRelay, codeTabsRelay];
 }
 
 /**
@@ -44,7 +52,7 @@ const NAVIGATE_SHIM = [
   '    try { window.parent.postMessage({ type: "kestrel-proxy-navigate", url: String(url) }, "*"); }',
   '    catch (error) { /* ignore */ }',
   '  }',
-  '  var RELAY = " + JSON.stringify(ALL_ORIGINS_RAW) + ";',
+  '  var RELAY = " + JSON.stringify(RELAY_PREFIX) + ";',
   '  function relayedAddress(raw) {',
   '    try {',
   '      var abs = new URL(raw, document.baseURI);',
