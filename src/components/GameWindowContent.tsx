@@ -134,11 +134,14 @@ export function GameWindowContent({ game }: GameWindowContentProps) {
           key={`${game.id}-${reloadNonce}`}
           ref={iframeRef}
           title={game.title}
-          src={game.playUrl || apiUrl(`/api/games/${encodeURIComponent(game.id)}/play`)}
+          {...(game.htmlContent
+            ? { srcDoc: game.htmlContent }
+            : { src: game.playUrl || apiUrl(`/api/games/${encodeURIComponent(game.id)}/play`) })}
           className="w-full h-full border-0"
           allow="fullscreen; autoplay; gamepad"
           allowFullScreen
-          sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock allow-popups allow-modals"
+          // No sandbox: games are self-contained first-party HTML (blob: or same-origin /api), and
+          // Chrome refuses to navigate a sandboxed frame to a blob: URL, leaving it on about:blank.
         />
       </div>
     </div>

@@ -20,6 +20,8 @@ export interface GameItem {
   artVariant: 'prism' | 'grid' | 'mines' | 'orbit' | 'bricks' | 'hexa' | 'custom';
   coverUrl?: string;
   playUrl?: string;
+  /** Inline, self-contained game HTML (built-in games); rendered with srcDoc. */
+  htmlContent?: string;
   author?: string;
   featured?: boolean;
   sizeBytes: number;

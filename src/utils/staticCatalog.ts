@@ -56,6 +56,7 @@ export function builtinGames(): GameItem[] {
     artVariant: game.artVariant,
     coverUrl: game.coverUrl ? withBasePath(game.coverUrl) : undefined,
     playUrl: game.playUrl ?? htmlBlobUrl(game.id, game.html),
+    htmlContent: game.html,
     author: game.author,
     featured: game.featured,
     sizeBytes: game.sizeBytes ?? 0,

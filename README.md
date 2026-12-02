@@ -78,6 +78,20 @@ directory and the `/api/*` rewrite, so the proxy, search, favicon, games and exp
 Vercel's Node functions cap request and response bodies at 4.5 MB and have a per-plan execution timeout, so
 the largest proxied media and the 600 MB upload path are not a good fit there.
 
+#### Single file
+
+`npm run build:single` writes `umbreons-arcade.html`: the JS, CSS and cover art inlined into one file that
+runs straight from disk (`file://`), from a USB stick, or from any static host, with no build step and no
+side assets. It is the same static build as GitHub Pages, so built-in games and the gn-math catalog work
+while the proxy window still needs an API host — set `VITE_API_BASE` when running the script to bake one in:
+
+```bash
+VITE_API_BASE=https://your-app.vercel.app npm run build:single
+```
+
+In this build the built-in games are rendered from their inline HTML via `srcDoc`; `blob:` URLs are not
+navigable inside a sandboxed frame in Chromium, which previously left the game window blank.
+
 #### GitHub Pages
 
 `.github/workflows/deploy-pages.yml` builds the static client and publishes it with GitHub's Pages actions.
@@ -124,6 +138,7 @@ The owner identity is hardcoded in two places — update both to transfer owners
 | --- | --- |
 | `npm run dev` | Express + Vite middleware with the app on `PORT` |
 | `npm run build` | Client bundle into `dist/` |
+| `npm run build:single` | One self-contained `umbreons-arcade.html` |
 | `npm run preview` | `vite preview` against `dist/` |
 | `npm start` | Production server (`NODE_ENV=production`) |
 | `npm run lint` | `tsc --noEmit` type check |
