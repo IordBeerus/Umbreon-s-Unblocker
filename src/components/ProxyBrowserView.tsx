@@ -817,6 +817,8 @@ export function ProxyBrowserView() {
                 : {}
               : { src: apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`) })}
             onLoad={() => setIframeLoading(false)}
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            allowFullScreen
             className="w-full flex-1 border-0"
             sandbox={
               CLIENT_RELAY_ENABLED && relayDocument?.embedUrl
