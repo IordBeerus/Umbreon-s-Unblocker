@@ -1,4 +1,9 @@
 import { HAS_REMOTE_API } from './apiUrl';
+import {
+  extractYouTubeVideoId,
+  parseYouTubeInitialDataVideos,
+  renderYouTubeHomeOrSearchHtml,
+} from '../server/youtubeUtils';
 import { IS_STATIC_BUILD } from './staticCatalog';
 
 /**
@@ -23,8 +28,7 @@ const RELAYS: ((target: string) => string)[] = [
 
 /**
  * Runs inside the relayed page. There is no server rewriting its links, so clicks and GET form
- * submissions are resolved against the injected `<base>` and handed back to the app, which relays the
- * next address the same way.
+ * submissions are resolved against the base and handed back to the app, which relays the next address.
  */
 const NAVIGATE_SHIM = [
   '(function () {',
@@ -80,20 +84,7 @@ export function buildRelayDocument(html: string, baseUrl: string): string {
   return doc + shim;
 }
 
-interface Attempt {
-  host: string;
-  url: string;
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return 'relay';
-  }
-}
-
-export async function fetchRelayedDocument(target: string): Promise<string> {
+async function fetchThroughRelays(target: string): Promise<string> {
   const problems: string[] = [];
   const relayAttempts = RELAYS.map((build) => {
     const url = build(target);
@@ -101,7 +92,7 @@ export async function fetchRelayedDocument(target: string): Promise<string> {
   });
   // A site that allows CORS answers directly; free relays answer with transient 5xx, so the first one
   // is retried once at the end.
-  const attempts: Attempt[] = [
+  const attempts = [
     { host: hostOf(target), url: target },
     ...relayAttempts,
     ...relayAttempts.slice(0, 1),
@@ -129,10 +120,6 @@ export async function fetchRelayedDocument(target: string): Promise<string> {
         problems.push(`${host}: empty response`);
         continue;
       }
-      if (!looksLikeHtml(body)) {
-        problems.push(`${host}: not an HTML document`);
-        continue;
-      }
       return body;
     } catch (error) {
       problems.push(`${host}: ${error instanceof Error ? error.message : 'network error'}`);
@@ -140,4 +127,73 @@ export async function fetchRelayedDocument(target: string): Promise<string> {
   }
 
   throw new Error(`No public relay could fetch this page (${problems.join('; ')}).`);
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'relay';
+  }
+}
+
+function youTubeHost(url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+  return host === 'youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com';
+}
+
+/**
+ * YouTube cannot be relayed as-is (its page needs its own scripts and a logged-in, unblocked origin), so a
+ * watch address plays through the youtube-nocookie player in the viewport itself, and browse/search pages
+ * are rebuilt into the app's own results page, whose links and search box come back through the shim.
+ */
+async function fetchYouTubePage(url: URL): Promise<RelayedPage> {
+  const videoId = extractYouTubeVideoId(url);
+
+  if (videoId) {
+    // Loaded as the viewport's own src: an embed nested in a sandboxed srcDoc frame is refused by YouTube.
+    return {
+      embedUrl: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+        videoId
+      )}?autoplay=1&rel=0&modestbranding=1`,
+    };
+  }
+
+  const query = url.pathname === '/results' ? (url.searchParams.get('search_query') || '').trim() : '';
+  const resultsUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    query || 'trending'
+  )}&hl=en&gl=US`;
+
+  let videos: ReturnType<typeof parseYouTubeInitialDataVideos> = [];
+  try {
+    videos = parseYouTubeInitialDataVideos(await fetchThroughRelays(resultsUrl), 24);
+  } catch {
+    videos = [];
+  }
+
+  // Through the shim as well, so card clicks and the search box relay the next page instead of
+  // navigating the sandboxed frame.
+  return { html: buildRelayDocument(renderYouTubeHomeOrSearchHtml({ query, videos }), url.toString()) };
+}
+
+export interface RelayedPage {
+  /** Ready-to-render document; the component puts it in `srcDoc`. */
+  html?: string;
+  /** A player/embed address the viewport navigates to directly. */
+  embedUrl?: string;
+}
+
+export async function fetchRelayedPage(target: string): Promise<RelayedPage> {
+  let url: URL;
+  try {
+    url = new URL(target);
+  } catch {
+    throw new Error(`Not a valid address: ${target}`);
+  }
+
+  if (youTubeHost(url)) return fetchYouTubePage(url);
+
+  const body = await fetchThroughRelays(target);
+  if (!looksLikeHtml(body)) throw new Error('The relay returned something that is not a web page.');
+  return { html: buildRelayDocument(body, target) };
 }

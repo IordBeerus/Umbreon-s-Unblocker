@@ -90,8 +90,16 @@ With no `VITE_API_BASE`, the proxy window relays pages through public CORS proxi
 `<base>` so relative assets resolve, and sends link clicks and GET form submits back to the app to relay
 the next page (`src/utils/clientProxy.ts`). Free relays are slow and occasionally rate-limited, so a page
 can take a few seconds or fail with a message in the window; the search results page still needs the API
-host, and a bare domain in the address bar opens the site directly. Set `VITE_API_BASE` to use the real
-proxy instead:
+host, and a bare domain in the address bar opens the site directly.
+
+YouTube is handled separately in this mode because its page cannot be relayed: a watch/shorts/you tu.be
+address plays through the youtube-nocookie player in the viewport, and search or browse pages are rebuilt
+from the relayed `ytInitialData` into the app's own video grid, whose cards and search box relay the next
+page. The player needs a real http(s) origin with a referrer: YouTube answers `error 153` / "This video is
+unavailable" for `file://` pages and for `http://127.0.0.1`, so serve it (for example
+`python -m http.server`) and browse it on `http://localhost` while testing.
+
+Set `VITE_API_BASE` to use the real proxy instead:
 
 ```bash
 VITE_API_BASE=https://your-app.vercel.app npm run build:single

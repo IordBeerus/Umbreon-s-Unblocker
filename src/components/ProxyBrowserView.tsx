@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { SearchResponse, SearchResult } from '../types';
 import { apiUrl } from '../utils/apiUrl';
-import { CLIENT_RELAY_ENABLED, buildRelayDocument, fetchRelayedDocument } from '../utils/clientProxy';
+import { CLIENT_RELAY_ENABLED, fetchRelayedPage } from '../utils/clientProxy';
 
 interface BookmarkItem {
   label: string;
@@ -124,7 +124,11 @@ export function ProxyBrowserView() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [ntpQuery, setNtpQuery] = useState('');
   const [iframeLoading, setIframeLoading] = useState(false);
-  const [relayDocument, setRelayDocument] = useState<{ url: string; html: string } | null>(null);
+  const [relayDocument, setRelayDocument] = useState<{
+    url: string;
+    html?: string;
+    embedUrl?: string;
+  } | null>(null);
   const openInProxyRef = useRef<(targetUrl: string) => void>(() => {});
 
   useEffect(() => {
@@ -163,10 +167,10 @@ export function ProxyBrowserView() {
     setRelayDocument(null);
     setIframeLoading(true);
 
-    fetchRelayedDocument(activeUrl)
-      .then((html) => {
+    fetchRelayedPage(activeUrl)
+      .then((page) => {
         if (cancelled) return;
-        setRelayDocument({ url: activeUrl, html: buildRelayDocument(html, activeUrl) });
+        setRelayDocument({ url: activeUrl, html: page.html, embedUrl: page.embedUrl });
         setIframeLoading(false);
       })
       .catch((error: unknown) => {
@@ -806,14 +810,19 @@ export function ProxyBrowserView() {
             key={`${activeTab.id}-${activeUrl}-${activeTab.reloadTick}`}
             title="Proxied Web Viewport"
             {...(CLIENT_RELAY_ENABLED
-              ? {
-                  srcDoc:
-                    relayDocument && relayDocument.url === activeUrl ? relayDocument.html : undefined,
-                }
+              ? relayDocument && relayDocument.url === activeUrl
+                ? relayDocument.embedUrl
+                  ? { src: relayDocument.embedUrl }
+                  : { srcDoc: relayDocument.html }
+                : {}
               : { src: apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`) })}
             onLoad={() => setIframeLoading(false)}
             className="w-full flex-1 border-0"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals"
+            sandbox={
+              CLIENT_RELAY_ENABLED && relayDocument?.embedUrl
+                ? undefined
+                : 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals'
+            }
           />
         </div>
       ) : activeTab.viewMode === 'results' && activeTab.searchData ? (
