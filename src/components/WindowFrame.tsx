@@ -75,6 +75,33 @@ export function WindowFrame({
   const [interacting, setInteracting] = useState(false);
   const [snapTarget, setSnapTarget] = useState<SnapTarget | null>(null);
   const dragState = useRef<DragState | null>(null);
+  const boundsRef = useRef({ pos, size });
+  /**
+   * The bounds to come back to when a maximized window is restored — the pre-maximize position and size,
+   * which is the snapped half when the window was snapped before maximizing, as Windows does.
+   */
+  const restoreBounds = useRef<{ pos: { x: number; y: number }; size: { width: number; height: number } } | null>(
+    null
+  );
+
+  useEffect(() => {
+    boundsRef.current = { pos, size };
+  }, [pos, size]);
+
+  useEffect(() => {
+    if (isMaximized) {
+      if (!restoreBounds.current) {
+        restoreBounds.current = { pos: boundsRef.current.pos, size: boundsRef.current.size };
+      }
+      return;
+    }
+    if (restoreBounds.current) {
+      const saved = restoreBounds.current;
+      restoreBounds.current = null;
+      setPos(saved.pos);
+      setSize(saved.size);
+    }
+  }, [isMaximized]);
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
@@ -147,7 +174,18 @@ export function WindowFrame({
       const availableHeight = Math.max(MIN_HEIGHT, window.innerHeight - TASKBAR_HEIGHT);
 
       if (snapped === 'maximize') {
-        if (!isMaximized) onToggleMaximize();
+        if (!isMaximized) {
+          // The drag moved the window towards the top edge; keep the bounds it started from (the snapped
+          // half) so restoring comes back there instead of where the pointer stopped.
+          const start = {
+            pos: { x: drag.origX, y: drag.origY },
+            size: { width: drag.origWidth, height: drag.origHeight },
+          };
+          restoreBounds.current = start;
+          setPos(start.pos);
+          setSize(start.size);
+          onToggleMaximize();
+        }
       } else if (snapped === 'left') {
         setPos({ x: 0, y: 0 });
         setSize({ width: Math.floor(window.innerWidth / 2), height: availableHeight });
