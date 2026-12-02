@@ -208,20 +208,11 @@ export default function App() {
 
   const isOwner = Boolean(authUser && isOwnerAccount(authUser.email, authUser.emailVerified));
 
-  const [windows, setWindows] = useState<OpenWindowState[]>([
-    {
-      id: 'app-games',
-      kind: 'games',
-      title: APP_WINDOW_DEFS.games.title,
-      minimized: false,
-      maximized: false,
-      initialRect: APP_WINDOW_DEFS.games.rect,
-    },
-  ]);
-  const [focusOrder, setFocusOrder] = useState<string[]>(['app-games']);
-  const [openedAtById, setOpenedAtById] = useState<Record<string, number>>(() => ({
-    'app-games': Date.now(),
-  }));
+  // The desktop starts empty: the game library opens from its icon, the Start menu or the
+  // context menu instead of covering the desktop on every visit.
+  const [windows, setWindows] = useState<OpenWindowState[]>([]);
+  const [focusOrder, setFocusOrder] = useState<string[]>([]);
+  const [openedAtById, setOpenedAtById] = useState<Record<string, number>>({});
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
