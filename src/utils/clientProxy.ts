@@ -19,6 +19,8 @@ export const CLIENT_RELAY_ENABLED = IS_STATIC_BUILD && !HAS_REMOTE_API;
  */
 const RELAY_TIMEOUT_MS = 25000;
 
+const ALL_ORIGINS_RAW = 'https://api.allorigins.win/raw?url=';
+
 const corsfixRelay = (target: string) => `https://proxy.corsfix.com/?${target}`;
 const allOriginsRelay = (target: string) =>
   `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`;
@@ -41,6 +43,39 @@ const NAVIGATE_SHIM = [
   '  function post(url) {',
   '    try { window.parent.postMessage({ type: "kestrel-proxy-navigate", url: String(url) }, "*"); }',
   '    catch (error) { /* ignore */ }',
+  '  }',
+  '  var RELAY = " + JSON.stringify(ALL_ORIGINS_RAW) + ";',
+  '  function relayedAddress(raw) {',
+  '    try {',
+  '      var abs = new URL(raw, document.baseURI);',
+  '      if (abs.origin !== new URL(document.baseURI).origin) return null;',
+  '      if (abs.protocol !== "http:" && abs.protocol !== "https:") return null;',
+  '      return RELAY + encodeURIComponent(abs.toString());',
+  '    } catch (error) { return null; }',
+  '  }',
+  '  if (typeof window.fetch === "function") {',
+  '    var nativeFetch = window.fetch;',
+  '    window.fetch = function (input, init) {',
+  '      try {',
+  '        if (typeof input === "string") {',
+  '          var viaRelay = relayedAddress(input);',
+  '          if (viaRelay) input = viaRelay;',
+  '        } else if (input && typeof input.url === "string") {',
+  '          var viaRelayRequest = relayedAddress(input.url);',
+  '          if (viaRelayRequest) input = new Request(viaRelayRequest, input);',
+  '        }',
+  '      } catch (error) { /* ignore */ }',
+  '      return nativeFetch.call(window, input, init);',
+  '    };',
+  '  }',
+  '  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {',
+  '    var nativeOpen = window.XMLHttpRequest.prototype.open;',
+  '    window.XMLHttpRequest.prototype.open = function (method, address) {',
+  '      var args = Array.prototype.slice.call(arguments);',
+  '      var viaRelayXhr = typeof address === "string" ? relayedAddress(address) : null;',
+  '      if (viaRelayXhr) args[1] = viaRelayXhr;',
+  '      return nativeOpen.apply(this, args);',
+  '    };',
   '  }',
   '  document.addEventListener("click", function (event) {',
   '    var anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;',
@@ -207,6 +242,23 @@ export interface RelayedPage {
   embedUrl?: string;
 }
 
+const IMAGE_ADDRESS = /\.(png|jpe?g|gif|webp|svg|ico|bmp|avif)(\?.*)?$/i;
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** A plain page for responses that are not HTML (JSON, text, an image) and for relay failures. */
+function simplePage(title: string, inner: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(
+    title
+  )}</title><style>body{margin:0;padding:20px;font:14px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff;color:#111}pre{white-space:pre-wrap;word-break:break-word;margin:0}.note{color:#666;font-size:12px;margin:0 0 12px}a{color:#1a73e8}</style></head><body>${inner}</body></html>`;
+}
+
 export async function fetchRelayedPage(target: string): Promise<RelayedPage> {
   let url: URL;
   try {
@@ -217,7 +269,39 @@ export async function fetchRelayedPage(target: string): Promise<RelayedPage> {
 
   if (youTubeHost(url)) return fetchYouTubePage(url);
 
-  const body = await fetchThroughRelays(target);
-  if (!looksLikeHtml(body)) throw new Error('The relay returned something that is not a web page.');
+  if (IMAGE_ADDRESS.test(url.pathname + url.search)) {
+    const imagePage = simplePage(
+      url.hostname,
+      `<p class="note">Image from ${escapeHtml(url.hostname)}</p><img src="${escapeAttribute(
+        target
+      )}" alt="" style="max-width:100%;height:auto">`
+    );
+    return { html: buildRelayDocument(imagePage, target) };
+  }
+
+  let body: string;
+  try {
+    body = await fetchThroughRelays(target);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'The relay request failed.';
+    const failurePage = simplePage(
+      `Could not load ${url.hostname}`,
+      `<p class="note">This address could not be fetched through the public relays.</p><p>${escapeHtml(
+        reason
+      )}</p><p><a href="${escapeAttribute(target)}">Try again</a></p>`
+    );
+    return { html: buildRelayDocument(failurePage, target) };
+  }
+
+  if (!looksLikeHtml(body)) {
+    const textPage = simplePage(
+      url.hostname,
+      `<p class="note">${escapeHtml(url.hostname + url.pathname)} &middot; not an HTML page</p><pre>${escapeHtml(
+        body.slice(0, 200000)
+      )}</pre>`
+    );
+    return { html: buildRelayDocument(textPage, target) };
+  }
+
   return { html: buildRelayDocument(body, target) };
 }
