@@ -911,35 +911,7 @@ export default function App() {
                 />
               )}
 
-              {win.kind === 'proxy' &&
-                (IS_STATIC_BUILD && !HAS_REMOTE_API ? (
-                  <div className="p-6 sm:p-8 w-full max-w-2xl">
-                    <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      Proxy browser needs the Node server
-                    </h2>
-                    <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                      This page is a static build, so the search, proxy and favicon endpoints behind
-                      this window are not reachable. Run{' '}
-                      <code
-                        className="px-1 rounded"
-                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
-                      >
-                        npm run dev
-                      </code>{' '}
-                      locally, or rebuild with{' '}
-                      <code
-                        className="px-1 rounded"
-                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
-                      >
-                        VITE_API_BASE
-                      </code>{' '}
-                      pointing at a deployed API (the Vercel project) to turn it on. The game library
-                      works here either way.
-                    </p>
-                  </div>
-                ) : (
-                  <ProxyBrowserView />
-                ))}
+              {win.kind === 'proxy' && <ProxyBrowserView />}
 
               {win.kind === 'upload' && isOwner && (
                 <UploadGameView

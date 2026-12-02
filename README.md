@@ -82,8 +82,16 @@ the largest proxied media and the 600 MB upload path are not a good fit there.
 
 `npm run build:single` writes `umbreons-arcade.html`: the JS, CSS and cover art inlined into one file that
 runs straight from disk (`file://`), from a USB stick, or from any static host, with no build step and no
-side assets. It is the same static build as GitHub Pages, so built-in games and the gn-math catalog work
-while the proxy window still needs an API host — set `VITE_API_BASE` when running the script to bake one in:
+side assets. It is the same static build as GitHub Pages: built-in games, the gn-math catalog and the proxy
+window all work without a server.
+
+With no `VITE_API_BASE`, the proxy window relays pages through public CORS proxies
+(`proxy.corsfix.com`, `api.allorigins.win`) instead of `/api/proxy`, renders the answer with `srcDoc` and a
+`<base>` so relative assets resolve, and sends link clicks and GET form submits back to the app to relay
+the next page (`src/utils/clientProxy.ts`). Free relays are slow and occasionally rate-limited, so a page
+can take a few seconds or fail with a message in the window; the search results page still needs the API
+host, and a bare domain in the address bar opens the site directly. Set `VITE_API_BASE` to use the real
+proxy instead:
 
 ```bash
 VITE_API_BASE=https://your-app.vercel.app npm run build:single

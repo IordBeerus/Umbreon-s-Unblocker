@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { SearchResponse, SearchResult } from '../types';
 import { apiUrl } from '../utils/apiUrl';
+import { CLIENT_RELAY_ENABLED, buildRelayDocument, fetchRelayedDocument } from '../utils/clientProxy';
 
 interface BookmarkItem {
   label: string;
@@ -97,9 +98,13 @@ function SiteFavicon({ url, size = 14 }: { url: string; size?: number }) {
     );
   }
 
+  const iconSrc = CLIENT_RELAY_ENABLED
+    ? `https://icons.duckduckgo.com/ip3/${getHostnameLabel(url)}.ico`
+    : apiUrl(`/api/favicon?url=${encodeURIComponent(url)}`);
+
   return (
     <img
-      src={apiUrl(`/api/favicon?url=${encodeURIComponent(url)}`)}
+      src={iconSrc}
       alt=""
       width={size}
       height={size}
@@ -119,6 +124,8 @@ export function ProxyBrowserView() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [ntpQuery, setNtpQuery] = useState('');
   const [iframeLoading, setIframeLoading] = useState(false);
+  const [relayDocument, setRelayDocument] = useState<{ url: string; html: string } | null>(null);
+  const openInProxyRef = useRef<(targetUrl: string) => void>(() => {});
 
   useEffect(() => {
     try {
@@ -145,6 +152,38 @@ export function ProxyBrowserView() {
     }
   }, [activeTab.id, activeTab.viewMode, activeUrl, activeTab.reloadTick]);
 
+  // Without an API host the browser fetches the page through a public relay and renders it with srcDoc.
+  useEffect(() => {
+    if (!CLIENT_RELAY_ENABLED || activeTab.viewMode !== 'browser' || !activeUrl) {
+      setRelayDocument(null);
+      return;
+    }
+
+    let cancelled = false;
+    setRelayDocument(null);
+    setIframeLoading(true);
+
+    fetchRelayedDocument(activeUrl)
+      .then((html) => {
+        if (cancelled) return;
+        setRelayDocument({ url: activeUrl, html: buildRelayDocument(html, activeUrl) });
+        setIframeLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setIframeLoading(false);
+        updateTab(activeTab.id, (tab) => ({
+          ...tab,
+          searchError:
+            error instanceof Error ? error.message : 'The page could not be fetched through a relay.',
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUrl, activeTab.id, activeTab.viewMode, activeTab.reloadTick]);
+
   const updateTab = (tabId: string, updater: (tab: BrowserTab) => BrowserTab) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   };
@@ -157,6 +196,11 @@ export function ProxyBrowserView() {
         typeof event.data.url === 'string'
       ) {
         const nextUrl = event.data.url;
+        if (CLIENT_RELAY_ENABLED) {
+          // Nothing rewrites links in a relayed document, so the app relays the next address itself.
+          openInProxyRef.current(nextUrl);
+          return;
+        }
         setTabs((prev) =>
           prev.map((t) =>
             t.id === activeTabId
@@ -236,9 +280,30 @@ export function ProxyBrowserView() {
     });
   };
 
+  useEffect(() => {
+    openInProxyRef.current = openInProxy;
+  });
+
   const runSearchOrUrl = async (rawInput: string, tabId = activeTab.id) => {
     const q = rawInput.trim();
     if (!q) return;
+
+    if (CLIENT_RELAY_ENABLED) {
+      // A standalone build has no search endpoint, but any address still loads through the relay.
+      const looksLikeAddress =
+        /^[a-z][a-z0-9+.-]*:\/\//i.test(q) || /^[\w-]+(\.[\w-]+)+([/:?#]|$)/.test(q);
+      if (looksLikeAddress) {
+        openInProxy(q, tabId);
+        return;
+      }
+      updateTab(tabId, (tab) => ({
+        ...tab,
+        searching: false,
+        searchError:
+          'Web search needs the proxy API host. This standalone build opens site addresses instead — try en.wikipedia.org.',
+      }));
+      return;
+    }
 
     updateTab(tabId, (tab) => ({
       ...tab,
@@ -740,7 +805,12 @@ export function ProxyBrowserView() {
           <iframe
             key={`${activeTab.id}-${activeUrl}-${activeTab.reloadTick}`}
             title="Proxied Web Viewport"
-            src={apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`)}
+            {...(CLIENT_RELAY_ENABLED
+              ? {
+                  srcDoc:
+                    relayDocument && relayDocument.url === activeUrl ? relayDocument.html : undefined,
+                }
+              : { src: apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`) })}
             onLoad={() => setIframeLoading(false)}
             className="w-full flex-1 border-0"
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals"
@@ -870,7 +940,11 @@ export function ProxyBrowserView() {
                 type="text"
                 value={ntpQuery}
                 onChange={(e) => setNtpQuery(e.target.value)}
-                placeholder="Search the web or type a URL"
+                placeholder={
+                  CLIENT_RELAY_ENABLED
+                    ? 'Type a site address (e.g. en.wikipedia.org)'
+                    : 'Search the web or type a URL'
+                }
                 className="w-full bg-transparent text-sm outline-none"
                 style={{ color: 'var(--text-primary)' }}
               />

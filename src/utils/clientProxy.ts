@@ -1,0 +1,143 @@
+import { HAS_REMOTE_API } from './apiUrl';
+import { IS_STATIC_BUILD } from './staticCatalog';
+
+/**
+ * A static build (the single-file HTML, GitHub Pages) has no Express host to proxy through. When it was
+ * also built without `VITE_API_BASE` there is no remote API either, so the app fetches pages itself
+ * through public CORS relays and renders the answer with `srcDoc`.
+ */
+export const CLIENT_RELAY_ENABLED = IS_STATIC_BUILD && !HAS_REMOTE_API;
+
+/**
+ * Public relays are slow: allorigins needs ~20 s on some origins, and a relay that hangs must not block
+ * the next one.
+ */
+const RELAY_TIMEOUT_MS = 25000;
+
+const RELAYS: ((target: string) => string)[] = [
+  // corsfix takes the address unencoded and only answers browser requests, which is exactly what this is.
+  (target) => `https://proxy.corsfix.com/?${target}`,
+  (target) => `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
+  (target) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(target)}`,
+];
+
+/**
+ * Runs inside the relayed page. There is no server rewriting its links, so clicks and GET form
+ * submissions are resolved against the injected `<base>` and handed back to the app, which relays the
+ * next address the same way.
+ */
+const NAVIGATE_SHIM = [
+  '(function () {',
+  '  function post(url) {',
+  '    try { window.parent.postMessage({ type: "kestrel-proxy-navigate", url: String(url) }, "*"); }',
+  '    catch (error) { /* ignore */ }',
+  '  }',
+  '  document.addEventListener("click", function (event) {',
+  '    var anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;',
+  '    if (!anchor) return;',
+  '    var href = anchor.getAttribute("href") || "";',
+  '    if (!href || href.charAt(0) === "#" || href.toLowerCase().indexOf("javascript:") === 0) return;',
+  '    event.preventDefault();',
+  '    try { post(new URL(href, document.baseURI).toString()); } catch (error) { /* ignore */ }',
+  '  }, true);',
+  '  document.addEventListener("submit", function (event) {',
+  '    var form = event.target;',
+  '    if (!form || String(form.method).toLowerCase() !== "get") return;',
+  '    event.preventDefault();',
+  '    try {',
+  '      var url = new URL(form.getAttribute("action") || document.baseURI, document.baseURI);',
+  '      url.search = new URLSearchParams(new FormData(form)).toString();',
+  '      post(url.toString());',
+  '    } catch (error) { /* ignore */ }',
+  '  }, true);',
+  '})();',
+].join('\n');
+
+function looksLikeHtml(body: string): boolean {
+  return /<html|<body|<!doctype/i.test(body.slice(0, 2000));
+}
+
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/**
+ * Prepares relayed HTML for `srcDoc`: a `<base>` so relative assets resolve against the real site, the
+ * navigation shim, and no `Content-Security-Policy` meta (it would block the injected inline script).
+ */
+export function buildRelayDocument(html: string, baseUrl: string): string {
+  const baseTag = `<base href="${escapeAttribute(baseUrl)}">`;
+  const shim = `<script>${NAVIGATE_SHIM}<` + `/script>`;
+  let doc = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '');
+
+  if (/<head[^>]*>/i.test(doc)) {
+    doc = doc.replace(/<head[^>]*>/i, (match) => `${match}\n${baseTag}`);
+  } else {
+    doc = `<head>${baseTag}</head>${doc}`;
+  }
+
+  if (/<\/body>/i.test(doc)) return doc.replace(/<\/body>/i, () => `${shim}</body>`);
+  return doc + shim;
+}
+
+interface Attempt {
+  host: string;
+  url: string;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'relay';
+  }
+}
+
+export async function fetchRelayedDocument(target: string): Promise<string> {
+  const problems: string[] = [];
+  const relayAttempts = RELAYS.map((build) => {
+    const url = build(target);
+    return { host: hostOf(url), url };
+  });
+  // A site that allows CORS answers directly; free relays answer with transient 5xx, so the first one
+  // is retried once at the end.
+  const attempts: Attempt[] = [
+    { host: hostOf(target), url: target },
+    ...relayAttempts,
+    ...relayAttempts.slice(0, 1),
+  ];
+
+  for (const { host, url: relayUrl } of attempts) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await fetch(relayUrl, {
+          headers: { Accept: 'text/html,application/xhtml+xml,*/*' },
+          signal: controller.signal,
+        });
+      } finally {
+        window.clearTimeout(timer);
+      }
+      if (!response.ok) {
+        problems.push(`${host}: HTTP ${response.status}`);
+        continue;
+      }
+      const body = await response.text();
+      if (body.trim().length < 64) {
+        problems.push(`${host}: empty response`);
+        continue;
+      }
+      if (!looksLikeHtml(body)) {
+        problems.push(`${host}: not an HTML document`);
+        continue;
+      }
+      return body;
+    } catch (error) {
+      problems.push(`${host}: ${error instanceof Error ? error.message : 'network error'}`);
+    }
+  }
+
+  throw new Error(`No public relay could fetch this page (${problems.join('; ')}).`);
+}
