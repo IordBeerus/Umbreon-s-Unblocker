@@ -30,6 +30,7 @@ import {
   normalizeIconOrder,
   reorderDesktopIcons,
 } from './utils/desktopOrder';
+import { IS_STATIC_BUILD, loadStaticCatalog } from './utils/staticCatalog';
 import { applyThemeToDocument } from './utils/themes';
 
 const THEME_STORAGE_KEY = 'kestrel_theme_v1';
@@ -256,11 +257,22 @@ export default function App() {
   const fetchGames = useCallback(async () => {
     setLoadingGames(true);
     try {
-      const res = await fetch('/api/games');
-      if (res.ok) {
-        const data = (await res.json()) as { games: GameItem[] };
-        setGames(data.games || []);
+      let nextGames: GameItem[] | null = null;
+      if (!IS_STATIC_BUILD) {
+        try {
+          const res = await fetch('/api/games');
+          if (res.ok) {
+            const data = (await res.json()) as { games: GameItem[] };
+            nextGames = data.games || [];
+          }
+        } catch {
+          // A serverless host has no /api — fall back to the bundled catalog below.
+        }
       }
+      if (!nextGames) {
+        nextGames = await loadStaticCatalog();
+      }
+      setGames(nextGames);
     } finally {
       setLoadingGames(false);
     }
@@ -345,7 +357,7 @@ export default function App() {
 
   const openAppWindow = useCallback(
     (appId: AppWindowId) => {
-      if (appId === 'upload' && !isOwner) return;
+      if (appId === 'upload' && (!isOwner || IS_STATIC_BUILD)) return;
       const winId = `app-${appId}`;
       setWindows((prev) => {
         const existing = prev.find((w) => w.id === winId);
@@ -703,7 +715,7 @@ export default function App() {
   ];
   const visibleIconMap = new Map(
     allDesktopIcons
-      .filter((item) => !item.ownerOnly || isOwner)
+      .filter((item) => !item.ownerOnly || (isOwner && !IS_STATIC_BUILD))
       .map((item) => [item.id, item] as const)
   );
   const desktopIcons = iconOrder
@@ -898,7 +910,27 @@ export default function App() {
                 />
               )}
 
-              {win.kind === 'proxy' && <ProxyBrowserView />}
+              {win.kind === 'proxy' &&
+                (IS_STATIC_BUILD ? (
+                  <div className="p-6 sm:p-8 w-full max-w-2xl">
+                    <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Proxy browser needs the Node server
+                    </h2>
+                    <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                      This page is a static build, so the search, proxy and favicon endpoints behind
+                      this window are not deployed. Run{' '}
+                      <code
+                        className="px-1 rounded"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+                      >
+                        npm run dev
+                      </code>{' '}
+                      locally, or host the Express server to use it. The game library works here.
+                    </p>
+                  </div>
+                ) : (
+                  <ProxyBrowserView />
+                ))}
 
               {win.kind === 'upload' && isOwner && (
                 <UploadGameView

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, Play, Search, Trash2, Upload } from 'lucide-react';
 import type { GameCategory, GameItem } from '../types';
 import { GameArtwork } from './GameArtwork';
+import { gameDownloadHref } from '../utils/staticCatalog';
 
 interface GamesViewProps {
   games: GameItem[];
@@ -319,7 +320,7 @@ export function GamesView({
                       </button>
 
                       <a
-                        href={`/api/games/${encodeURIComponent(game.id)}/download`}
+                        href={gameDownloadHref(game)}
                         download={`${game.slug}.html`}
                         aria-label={`Download ${game.title} as HTML`}
                         title="Download standalone .html"

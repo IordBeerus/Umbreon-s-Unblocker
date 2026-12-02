@@ -58,6 +58,27 @@ npm run build     # vite build -> dist/
 npm start         # NODE_ENV=production tsx server.ts
 ```
 
+### Deploying to GitHub Pages
+
+`.github/workflows/deploy-pages.yml` builds a static site on every push to `main` and publishes it with
+GitHub's Pages actions. The build sets `VITE_STATIC=true` (the app skips `/api` and uses the bundled
+catalog) and `VITE_BASE_PATH=/<repo>/` (Pages serves the site from a sub-path).
+
+One-time setting: **Settings → Pages → Build and deployment → Source: GitHub Actions**. While the source
+is a branch, Pages serves the repo's own `index.html`, whose `/src/main.tsx` entry is never built — that is
+the blank page.
+
+What the static build can and cannot do:
+
+| Works on Pages | Needs the Node server (`npm run dev` / `npm start`) |
+| --- | --- |
+| Desktop shell, window manager, themes, cloaking, task manager | Proxy browser, search and favicon proxy |
+| Built-in HTML5 games (bundled into the build) | Owner uploads and deletes |
+| gn-math catalog, fetched from the browser (880+ games) | Site source export (`/api/export/site.zip`) |
+
+Built-in games play from inline blob URLs and gn-math games load from `gn-math.github.io`, with covers
+from `raw.githubusercontent.com`, so no server is involved.
+
 ### Environment
 
 `.env` is optional and is loaded by the server through `dotenv`.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import type { GameItem } from '../types';
+import { gameDownloadHref } from '../utils/staticCatalog';
 
 interface GameWindowContentProps {
   game: GameItem;
@@ -88,7 +89,7 @@ export function GameWindowContent({ game }: GameWindowContentProps) {
           </button>
 
           <a
-            href={`/api/games/${encodeURIComponent(game.id)}/download`}
+            href={gameDownloadHref(game)}
             download={`${game.slug}.html`}
             aria-label={`Download ${game.title} HTML file`}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border whitespace-nowrap"
