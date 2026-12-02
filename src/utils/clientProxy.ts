@@ -183,11 +183,16 @@ async function fetchYouTubePage(url: URL): Promise<RelayedPage> {
     query || 'trending'
   )}&hl=en&gl=US`;
 
+  // A channel, playlist or home page carries its own `ytInitialData`; only /results needs the search URL.
+  const lookups = url.pathname === '/results' ? [resultsUrl] : [url.toString(), resultsUrl];
   let videos: ReturnType<typeof parseYouTubeInitialDataVideos> = [];
-  try {
-    videos = parseYouTubeInitialDataVideos(await fetchThroughRelays(resultsUrl), 24);
-  } catch {
-    videos = [];
+  for (const lookup of lookups) {
+    try {
+      videos = parseYouTubeInitialDataVideos(await fetchThroughRelays(lookup), 24);
+    } catch {
+      videos = [];
+    }
+    if (videos.length > 0) break;
   }
 
   // Through the shim as well, so card clicks and the search box relay the next page instead of
