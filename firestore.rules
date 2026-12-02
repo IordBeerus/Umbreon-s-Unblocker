@@ -1,0 +1,72 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'lordbeeruswastaken@gmail.com';
+    }
+
+    function isValidCategory(category) {
+      return category in ['Arcade', 'Puzzle', 'Strategy', 'Action', 'Ports', 'Flash', 'Retro', 'Custom'];
+    }
+
+    function isValidOwnerGame(data, gameId) {
+      return data.keys().hasAll(['id', 'title', 'slug', 'category', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'slug', 'category', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 3 && data.id.size() <= 128 && data.id == gameId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.category is string && isValidCategory(data.category)
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /ownerGames/{gameId} {
+      allow get: if isValidId(gameId);
+      allow list: if isOwner() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isOwner()
+        && isValidId(gameId)
+        && isValidOwnerGame(incoming(), gameId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner()
+        && isValidId(gameId)
+        && isValidOwnerGame(incoming(), gameId)
+        && incoming().id == existing().id
+        && incoming().slug == existing().slug
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'updatedAt']);
+
+      allow delete: if isOwner()
+        && isValidId(gameId)
+        && existing().ownerUid == request.auth.uid;
+    }
+  }
+}

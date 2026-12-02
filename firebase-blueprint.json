@@ -1,0 +1,61 @@
+{
+  "entities": {
+    "OwnerGameRecord": {
+      "title": "OwnerGameRecord",
+      "description": "Metadata record tracking custom HTML5 games uploaded by the verified site owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique game identifier generated on upload.",
+          "minLength": 3,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the uploaded game.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL-safe slug for .html download.",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Game category classification.",
+          "enum": ["Arcade", "Puzzle", "Strategy", "Action", "Ports", "Flash", "Retro", "Custom"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified owner who created the record.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last updated."
+        }
+      },
+      "required": ["id", "title", "slug", "category", "ownerUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/ownerGames/{gameId}": {
+      "schema": {
+        "$ref": "#/entities/OwnerGameRecord"
+      },
+      "description": "Tracks metadata for games uploaded strictly by the verified site owner."
+    }
+  }
+}
