@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
+  Boxes,
   Globe,
   Home,
-  Lock,
+  Loader2,
   Maximize2,
   Minimize2,
   MoreVertical,
@@ -12,11 +14,22 @@ import {
   RotateCw,
   Search,
   Star,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { SearchResponse, SearchResult } from '../types';
 import { apiUrl } from '../utils/apiUrl';
-import { CLIENT_RELAY_ENABLED, fetchRelayedPage } from '../utils/clientProxy';
+import { CLIENT_RELAY_ENABLED, fetchRelayedPage, youTubePlayerUrl } from '../utils/clientProxy';
+import { extractYouTubeVideoId } from '../server/youtubeUtils';
+import {
+  activeUltravioletSession,
+  defaultWispUrl,
+  saveWispUrl,
+  savedWispUrl,
+  startUltraviolet,
+  ultravioletUrl,
+  type ProxyEngineName,
+} from '../utils/ultraviolet';
 
 interface BookmarkItem {
   label: string;
@@ -36,9 +49,12 @@ interface BrowserTab {
   reloadTick: number;
 }
 
-const BOOKMARKS_STORAGE_KEY = 'kestrel_proxy_bookmarks_v1';
+interface EngineState {
+  name: ProxyEngineName | 'starting';
+  detail: string;
+}
 
-const SHORTCUT_COLORS = ['#1a73e8', '#0f9d58', '#f4b400', '#db4437', '#6366f1'];
+const BOOKMARKS_STORAGE_KEY = 'kestrel_proxy_bookmarks_v1';
 
 function loadSavedBookmarks(): BookmarkItem[] {
   try {
@@ -73,12 +89,43 @@ function createEmptyTab(id: string): BrowserTab {
   };
 }
 
+/** YouTube keeps its own route: Ultraviolet mounts its app shell but its feed stays empty. */
+function youTubeTarget(url: string | null): { videoId: string | null } | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+    if (host !== 'youtube.com' && host !== 'youtu.be' && host !== 'youtube-nocookie.com') return null;
+    return { videoId: extractYouTubeVideoId(parsed) };
+  } catch {
+    return null;
+  }
+}
+
 function getHostnameLabel(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
     return url;
   }
+}
+
+/** Umbreon's rings, drawn as the console's mark. */
+function RingMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      className="uv-mark"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+    >
+      <circle cx="12" cy="12" r="9.4" stroke="currentColor" strokeWidth="0.9" opacity="0.3" />
+      <circle cx="12" cy="12" r="6" stroke="currentColor" strokeWidth="1.9" />
+      <circle cx="12" cy="12" r="2.1" fill="currentColor" />
+    </svg>
+  );
 }
 
 function SiteFavicon({ url, size = 14 }: { url: string; size?: number }) {
@@ -89,13 +136,7 @@ function SiteFavicon({ url, size = 14 }: { url: string; size?: number }) {
   }, [url]);
 
   if (!url || failed) {
-    return (
-      <Globe
-        className="shrink-0"
-        style={{ width: size, height: size, color: 'var(--accent)' }}
-        aria-hidden="true"
-      />
-    );
+    return <Globe className="shrink-0" style={{ width: size, height: size }} aria-hidden="true" />;
   }
 
   const iconSrc = CLIENT_RELAY_ENABLED
@@ -115,6 +156,193 @@ function SiteFavicon({ url, size = 14 }: { url: string; size?: number }) {
   );
 }
 
+const ENGINE_LABEL: Record<ProxyEngineName | 'starting', string> = {
+  ultraviolet: 'Ultraviolet',
+  server: 'Server proxy',
+  relay: 'Public relay',
+  starting: 'Linking',
+};
+
+const ENGINE_HINT: Record<ProxyEngineName | 'starting', string> = {
+  ultraviolet: 'Service worker · encrypted transport',
+  server: 'Fetched by the API host',
+  relay: 'Read-only mirror through a CORS relay',
+  starting: 'Handshaking with the transport',
+};
+
+const CONSOLE_CSS = `
+.uv-shell{
+  position:relative;display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;
+  color:#e9e7f4;
+  font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:
+    radial-gradient(1100px 420px at 8% -12%, rgba(143,130,255,.26), transparent 62%),
+    radial-gradient(900px 360px at 96% -6%, rgba(247,201,107,.16), transparent 58%),
+    linear-gradient(180deg,#0a0a12,#07070c 70%);
+}
+.uv-shell *{box-sizing:border-box}
+.uv-mono{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+
+/* console bar */
+.uv-console{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid rgba(255,255,255,.07)}
+.uv-brand{display:flex;align-items:center;gap:8px;min-width:0}
+.uv-mark{color:#f7c96b;filter:drop-shadow(0 0 7px rgba(247,201,107,.55));flex:0 0 auto}
+.uv-brand-text{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#cfc9ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uv-brand-text b{color:#f7c96b;font-weight:600}
+.uv-badge{
+  display:inline-flex;align-items:center;gap:6px;height:23px;padding:0 9px;border-radius:999px;
+  font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;cursor:pointer;
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);color:#b9b4cd;
+  transition:border-color .16s ease, color .16s ease, background .16s ease;
+}
+.uv-badge[data-engine="ultraviolet"]{border-color:rgba(247,201,107,.5);background:rgba(247,201,107,.1);color:#f7c96b}
+.uv-badge[data-engine="server"]{border-color:rgba(143,130,255,.5);background:rgba(143,130,255,.12);color:#b9b1ff}
+.uv-badge:hover{border-color:rgba(255,255,255,.3)}
+.uv-dot{width:5px;height:5px;border-radius:999px;background:currentColor;box-shadow:0 0 6px currentColor}
+.uv-dot[data-pulse="true"]{animation:uv-pulse 1.1s ease-in-out infinite}
+@keyframes uv-pulse{0%,100%{opacity:.25}50%{opacity:1}}
+
+/* buttons */
+.uv-btn{
+  display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;
+  border:1px solid transparent;background:transparent;color:#a9a4bd;cursor:pointer;
+  transition:background .15s ease,color .15s ease,border-color .15s ease;
+}
+.uv-btn:hover:not(:disabled){background:rgba(255,255,255,.07);color:#f2f0f8}
+.uv-btn:disabled{opacity:.32;cursor:default}
+.uv-btn[data-tone="accent"]{color:#f7c96b;border-color:rgba(247,201,107,.34);background:rgba(247,201,107,.1)}
+.uv-btn[data-tone="accent"]:hover{background:rgba(247,201,107,.18)}
+
+/* tabs */
+.uv-tabs{display:flex;align-items:flex-end;gap:5px;padding:7px 10px 0;overflow-x:auto;scrollbar-width:none}
+.uv-tabs::-webkit-scrollbar{display:none}
+.uv-tab{
+  display:flex;align-items:center;gap:7px;height:31px;min-width:126px;max-width:212px;flex:0 1 190px;
+  padding:0 8px 0 10px;border-radius:9px 9px 3px 3px;cursor:pointer;
+  background:rgba(255,255,255,.032);border:1px solid rgba(255,255,255,.06);border-bottom-color:transparent;
+  color:#9591a8;font-size:11.5px;transition:background .15s ease,color .15s ease,border-color .15s ease;
+}
+.uv-tab:hover{background:rgba(255,255,255,.06);color:#d8d4e6}
+.uv-tab[data-active="true"]{
+  background:linear-gradient(180deg,rgba(143,130,255,.22),rgba(143,130,255,.06));
+  border-color:rgba(143,130,255,.42);color:#f2f0f8;
+}
+.uv-tab-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.uv-tab-close{
+  margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;
+  border-radius:999px;border:0;background:transparent;color:inherit;cursor:pointer;opacity:.6;flex:0 0 auto;
+}
+.uv-tab-close:hover{opacity:1;background:rgba(255,255,255,.14)}
+
+/* omniline */
+.uv-omni{display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid rgba(255,255,255,.07)}
+.uv-field{
+  flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:35px;padding:0 11px;border-radius:999px;
+  background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);
+  transition:border-color .16s ease,box-shadow .16s ease,background .16s ease;
+}
+.uv-field:hover{background:rgba(255,255,255,.06)}
+.uv-field:focus-within{border-color:rgba(247,201,107,.55);box-shadow:0 0 0 3px rgba(247,201,107,.13);background:rgba(255,255,255,.07)}
+.uv-input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:#f2f0f8;font-size:12.5px}
+.uv-input::placeholder{color:#7d7890}
+.uv-lock{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;flex:0 0 auto}
+.uv-lock[data-secure="true"]{color:#f7c96b;background:rgba(247,201,107,.14)}
+.uv-lock[data-secure="false"]{color:#8b86a0}
+
+/* bookmarks */
+.uv-bookmarks{display:flex;align-items:center;gap:6px;padding:7px 12px;overflow-x:auto;border-bottom:1px solid rgba(255,255,255,.05);scrollbar-width:none}
+.uv-bookmarks::-webkit-scrollbar{display:none}
+.uv-bookmark{
+  display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 9px;border-radius:7px;flex:0 0 auto;
+  border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.03);color:#b6b1c8;
+  font-size:11px;cursor:pointer;white-space:nowrap;transition:background .15s ease,color .15s ease;
+}
+.uv-bookmark:hover{background:rgba(247,201,107,.14);color:#f7c96b;border-color:rgba(247,201,107,.3)}
+
+/* progress */
+.uv-progress{height:2px;background:rgba(255,255,255,.05);overflow:hidden;flex:0 0 auto}
+.uv-progress i{display:block;height:100%;width:38%;border-radius:999px;
+  background:linear-gradient(90deg,transparent,#f7c96b,#8f82ff,transparent);animation:uv-slide 1.15s ease-in-out infinite}
+@keyframes uv-slide{0%{transform:translateX(-40%)}100%{transform:translateX(300%)}}
+
+/* alert */
+.uv-alert{
+  margin:12px;padding:11px 13px;border-radius:11px;font-size:12px;line-height:1.55;
+  border:1px solid rgba(248,113,113,.42);background:rgba(248,113,113,.1);color:#ffc9c9;
+}
+
+/* viewport */
+.uv-viewport{flex:1;min-height:0;display:flex;background:#0b0b12}
+.uv-frame{flex:1;width:100%;border:0;background:#fff}
+
+/* start page */
+.uv-ntp{flex:1;min-height:0;overflow-y:auto;padding:34px 20px 44px;display:flex;flex-direction:column;align-items:center}
+.uv-ntp-inner{width:100%;max-width:660px;display:flex;flex-direction:column;gap:18px}
+.uv-hero{display:flex;flex-direction:column;align-items:center;gap:9px;margin-bottom:4px;text-align:center}
+.uv-hero h1{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.025em;margin:0;color:#f4f2fb}
+.uv-hero h1 em{font-style:normal;color:#f7c96b}
+.uv-hero p{margin:0;font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:#8f8aa4}
+.uv-cta{display:flex;align-items:center;gap:9px;height:48px;padding:0 8px 0 15px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.11);background:rgba(255,255,255,.055);
+  box-shadow:0 18px 44px -26px rgba(143,130,255,.75);transition:border-color .18s ease,box-shadow .18s ease}
+.uv-cta:focus-within{border-color:rgba(247,201,107,.6);box-shadow:0 0 0 4px rgba(247,201,107,.12),0 18px 44px -26px rgba(143,130,255,.8)}
+.uv-cta input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:#f4f2fb;font-size:13.5px}
+.uv-cta input::placeholder{color:#7d7890}
+.uv-cta button{
+  height:34px;padding:0 16px;border-radius:999px;border:0;cursor:pointer;flex:0 0 auto;
+  font-size:11.5px;font-weight:600;letter-spacing:.04em;color:#151009;
+  background:linear-gradient(180deg,#ffd98a,#f0b95a);transition:filter .15s ease,transform .15s ease;
+}
+.uv-cta button:hover{filter:brightness(1.06)}
+.uv-cta button:disabled{opacity:.55;cursor:default}
+.uv-chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.uv-chip{
+  display:inline-flex;align-items:center;gap:7px;height:31px;padding:0 12px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.035);color:#c3bed3;font-size:11.5px;
+  transition:border-color .15s ease,color .15s ease,background .15s ease;
+}
+.uv-chip:hover{border-color:rgba(143,130,255,.55);background:rgba(143,130,255,.16);color:#e7e3f7}
+.uv-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.uv-card{
+  padding:11px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.075);
+  background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.018));
+}
+.uv-card h2{margin:0 0 5px;font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:#8f8aa4;font-weight:500}
+.uv-card b{display:block;font-size:12.5px;color:#eeebf7;font-weight:600}
+.uv-card span{display:block;margin-top:3px;font-size:10.5px;line-height:1.45;color:#8f8aa4}
+.uv-transport{display:flex;gap:7px;margin-top:9px}
+.uv-transport input{
+  flex:1;min-width:0;height:30px;padding:0 10px;border-radius:8px;font-size:11px;
+  background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.1);color:#ded9ee;outline:none;
+}
+.uv-transport input:focus{border-color:rgba(247,201,107,.5)}
+.uv-transport button{
+  height:30px;padding:0 11px;border-radius:8px;cursor:pointer;font-size:11px;font-weight:600;
+  border:1px solid rgba(247,201,107,.42);background:rgba(247,201,107,.14);color:#f7c96b;
+}
+.uv-transport button:hover{background:rgba(247,201,107,.22)}
+.uv-foot{display:flex;align-items:center;justify-content:center;gap:7px;font-size:10.5px;color:#6f6a82;text-align:center}
+
+/* results */
+.uv-results{flex:1;min-height:0;overflow-y:auto;padding:22px 20px 40px}
+.uv-results-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:11px;color:#8f8aa4;margin-bottom:16px}
+.uv-results-list{display:flex;flex-direction:column;gap:12px;max-width:760px;margin:0 auto}
+.uv-result{padding:13px 15px;border-radius:12px;border:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.028);transition:border-color .15s ease,background .15s ease}
+.uv-result:hover{border-color:rgba(247,201,107,.32);background:rgba(247,201,107,.06)}
+.uv-result-src{display:flex;align-items:center;gap:8px;font-size:11px;color:#8f8aa4;margin-bottom:6px}
+.uv-result-src i{font-style:normal;color:#6f6a82;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uv-result a{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:#f0edf9;text-decoration:none;text-align:left}
+.uv-result a:hover{color:#f7c96b;text-decoration:underline}
+.uv-result p{margin:5px 0 0;font-size:12px;line-height:1.6;color:#a9a4bd}
+.uv-empty{padding:26px;border-radius:13px;border:1px dashed rgba(255,255,255,.14);text-align:center;color:#a9a4bd;font-size:12.5px}
+
+@media (max-width:620px){
+  .uv-grid{grid-template-columns:1fr}
+  .uv-hero h1{font-size:24px}
+  .uv-brand-text{display:none}
+}
+`;
+
 export function ProxyBrowserView() {
   const [tabs, setTabs] = useState<BrowserTab[]>(() => [createEmptyTab('tab-1')]);
   const [activeTabId, setActiveTabId] = useState('tab-1');
@@ -124,12 +352,26 @@ export function ProxyBrowserView() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [ntpQuery, setNtpQuery] = useState('');
   const [iframeLoading, setIframeLoading] = useState(false);
+  const [engine, setEngine] = useState<EngineState>({
+    name: 'starting',
+    detail: ENGINE_HINT.starting,
+  });
+  const [wispDraft, setWispDraft] = useState(() => savedWispUrl());
   const [relayDocument, setRelayDocument] = useState<{
     url: string;
     html?: string;
     embedUrl?: string;
   } | null>(null);
   const openInProxyRef = useRef<(targetUrl: string) => void>(() => {});
+
+  const updateTab = (tabId: string, updater: (tab: BrowserTab) => BrowserTab) => {
+    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+  };
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const activeUrl =
+    activeTab.historyIndex >= 0 ? activeTab.history[activeTab.historyIndex] : null;
+  const isBookmarked = Boolean(activeUrl && bookmarks.some((b) => b.url === activeUrl));
 
   useEffect(() => {
     try {
@@ -139,10 +381,33 @@ export function ProxyBrowserView() {
     }
   }, [bookmarks]);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
-  const activeUrl =
-    activeTab.historyIndex >= 0 ? activeTab.history[activeTab.historyIndex] : null;
-  const isBookmarked = Boolean(activeUrl && bookmarks.some((b) => b.url === activeUrl));
+  // Ultraviolet is the engine whenever the browser can host a service worker and a Wisp
+  // transport answers. Otherwise the app keeps the API proxy (a server that fetches pages)
+  // or, with no server at all, the public relay.
+  useEffect(() => {
+    let cancelled = false;
+    setEngine({ name: 'starting', detail: ENGINE_HINT.starting });
+
+    startUltraviolet(wispDraft).then(
+      (session) => {
+        if (cancelled) return;
+        setEngine({ name: 'ultraviolet', detail: session.transport });
+      },
+      (error: unknown) => {
+        if (cancelled) return;
+        const reason = error instanceof Error ? error.message : 'Ultraviolet is unavailable here.';
+        setEngine(
+          CLIENT_RELAY_ENABLED
+            ? { name: 'relay', detail: `${reason} Pages load through a public relay instead.` }
+            : { name: 'server', detail: `${reason} Pages load through the API proxy instead.` }
+        );
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [wispDraft]);
 
   useEffect(() => {
     if (activeTab.viewMode === 'browser' && activeUrl) {
@@ -151,14 +416,19 @@ export function ProxyBrowserView() {
         setIframeLoading(false);
       }, 6000);
       return () => window.clearTimeout(timer);
-    } else {
-      setIframeLoading(false);
     }
-  }, [activeTab.id, activeTab.viewMode, activeUrl, activeTab.reloadTick]);
+    setIframeLoading(false);
+    return undefined;
+  }, [activeTab.id, activeTab.viewMode, activeUrl, activeTab.reloadTick, engine.name]);
 
   // Without an API host the browser fetches the page through a public relay and renders it with srcDoc.
   useEffect(() => {
-    if (!CLIENT_RELAY_ENABLED || activeTab.viewMode !== 'browser' || !activeUrl) {
+    const relayNeeded =
+      CLIENT_RELAY_ENABLED &&
+      (engine.name === 'relay' || Boolean(youTubeTarget(activeUrl))) &&
+      !youTubeTarget(activeUrl)?.videoId;
+
+    if (!relayNeeded || activeTab.viewMode !== 'browser' || !activeUrl) {
       setRelayDocument(null);
       return;
     }
@@ -186,11 +456,7 @@ export function ProxyBrowserView() {
     return () => {
       cancelled = true;
     };
-  }, [activeUrl, activeTab.id, activeTab.viewMode, activeTab.reloadTick]);
-
-  const updateTab = (tabId: string, updater: (tab: BrowserTab) => BrowserTab) => {
-    setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
-  };
+  }, [activeUrl, activeTab.id, activeTab.viewMode, activeTab.reloadTick, engine.name]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -366,6 +632,13 @@ export function ProxyBrowserView() {
     setNtpQuery('');
   };
 
+  const applyWisp = () => {
+    const next = wispDraft.trim() || defaultWispUrl();
+    setWispDraft(next);
+    saveWispUrl(next);
+    setEngine({ name: 'starting', detail: 'Handshaking with the transport' });
+  };
+
   const goBack = () => {
     if (activeTab.viewMode === 'browser' && activeTab.historyIndex > 0) {
       updateTab(activeTab.id, (tab) => {
@@ -453,63 +726,137 @@ export function ProxyBrowserView() {
     }
   };
 
-  const canGoBack =
-    activeTab.viewMode === 'browser' ||
-    activeTab.viewMode === 'results';
+  const canGoBack = activeTab.viewMode === 'browser' || activeTab.viewMode === 'results';
   const canGoForward =
     (activeTab.viewMode === 'ntp' && Boolean(activeTab.searchData || activeUrl)) ||
     (activeTab.viewMode === 'results' && Boolean(activeUrl)) ||
     activeTab.historyIndex < activeTab.history.length - 1;
 
+  const remoteProxyUrl = activeUrl
+    ? apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`)
+    : 'about:blank';
+
+  const youTube = youTubeTarget(activeUrl);
+  // A watch address plays through the player directly; YouTube's other pages are rebuilt by the
+  // API (or rendered from the relayed page when there is no API host).
+  const pageEngine: ProxyEngineName | 'starting' = youTube
+    ? youTube.videoId
+      ? 'server'
+      : CLIENT_RELAY_ENABLED
+        ? 'relay'
+        : 'server'
+    : engine.name;
+
+  let frameSource: { src?: string; srcDoc?: string } = {};
+  if (youTube?.videoId) {
+    frameSource = { src: youTubePlayerUrl(youTube.videoId) };
+  } else if (pageEngine === 'ultraviolet' && activeUrl) {
+    try {
+      frameSource = { src: ultravioletUrl(activeUrl) };
+    } catch {
+      frameSource = { src: 'about:blank' };
+    }
+  } else if (pageEngine === 'server') {
+    frameSource = { src: remoteProxyUrl };
+  } else if (pageEngine === 'relay' && relayDocument && relayDocument.url === activeUrl) {
+    frameSource = relayDocument.embedUrl
+      ? { src: relayDocument.embedUrl }
+      : { srcDoc: relayDocument.html };
+  }
+
+  // Ultraviolet rewrites the page to run against this origin and needs storage, so its frame is
+  // not sandboxed (the same thing its own client does). Relay documents keep the stricter frame.
+  const frameSandbox =
+    youTube?.videoId || pageEngine === 'ultraviolet' || (pageEngine === 'relay' && relayDocument?.embedUrl)
+      ? undefined
+      : 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock';
+
+  const engineSession = activeUltravioletSession();
+
   return (
-    <section
-      className={`flex-1 flex flex-col min-h-0 ${
-        isFullscreen ? 'fixed inset-0 z-50 w-screen h-screen' : ''
-      }`}
-      style={{ backgroundColor: 'var(--bg-surface)' }}
-    >
-      {/* Chrome Tab Strip */}
-      <div
-        className="px-2 pt-2 flex items-end gap-1 overflow-x-auto shrink-0 select-none"
-        style={{ backgroundColor: 'var(--bg-subtle)' }}
-        role="tablist"
-        aria-label="Browser Tabs"
-      >
+    <section className={`uv-shell ${isFullscreen ? 'fixed inset-0 z-50' : ''}`}>
+      <style>{CONSOLE_CSS}</style>
+
+      {/* Console bar */}
+      <div className="uv-console">
+        <div className="uv-brand">
+          <RingMark size={17} />
+          <span className="uv-brand-text uv-mono">
+            Umbreon <b>//</b> Ultraviolet
+          </span>
+        </div>
+
+        <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            className="uv-badge uv-mono"
+            data-engine={engine.name}
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-label={`Proxy engine: ${ENGINE_LABEL[engine.name]}`}
+            title={engine.detail}
+          >
+            <span className="uv-dot" data-pulse={engine.name === 'starting'} />
+            {ENGINE_LABEL[engine.name]}
+          </button>
+
+          <button
+            type="button"
+            className="uv-btn"
+            onClick={() => setIsFullscreen((value) => !value)}
+            aria-label={isFullscreen ? 'Exit fullscreen console' : 'Fullscreen console'}
+            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className="uv-btn"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-label="Console menu"
+            title="Console menu"
+          >
+            <MoreVertical size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* Tab strip */}
+      <div className="uv-tabs" role="tablist" aria-label="Browser tabs">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTab.id;
+          const tabUrl = tab.history[tab.historyIndex];
           return (
             <div
               key={tab.id}
               role="tab"
               aria-selected={isActive}
+              data-active={isActive}
+              tabIndex={0}
+              className="uv-tab"
               onClick={() => setActiveTabId(tab.id)}
-              className={`group relative h-9 min-w-[130px] max-w-[220px] flex-1 px-3 rounded-t-xl flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                isActive ? '' : 'hover:bg-black/5 dark:hover:bg-white/5'
-              }`}
-              style={{
-                backgroundColor: isActive ? 'var(--bg-surface)' : 'transparent',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') setActiveTabId(tab.id);
               }}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                {tab.viewMode === 'browser' && tab.historyIndex >= 0 && tab.history[tab.historyIndex] ? (
-                  <SiteFavicon url={tab.history[tab.historyIndex]} size={14} />
-                ) : (
-                  <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
-                )}
-                <span className="text-xs font-medium truncate">{tab.title}</span>
-              </div>
-
+              {tab.viewMode === 'browser' && tabUrl ? (
+                <SiteFavicon url={tabUrl} size={12} />
+              ) : (
+                <RingMark size={12} />
+              )}
+              <span className="uv-tab-label">{tab.title}</span>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
+                className="uv-tab-close"
+                onClick={(event) => {
+                  event.stopPropagation();
                   closeTab(tab.id);
                 }}
                 aria-label={`Close tab ${tab.title}`}
-                className="w-5 h-5 rounded-full inline-flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/15 shrink-0 cursor-pointer"
               >
-                <X className="w-3 h-3" aria-hidden="true" />
+                <X size={10} />
               </button>
             </div>
           );
@@ -518,487 +865,372 @@ export function ProxyBrowserView() {
         <button
           type="button"
           onClick={openNewTab}
-          aria-label="New Tab"
-          title="New Tab"
-          className="w-8 h-8 mb-0.5 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-black/8 dark:hover:bg-white/10"
-          style={{ color: 'var(--text-secondary)' }}
+          aria-label="New tab"
+          title="New tab"
+          className="uv-btn"
+          style={{ width: 26, height: 26, marginBottom: 2 }}
         >
-          <Plus className="w-4 h-4" aria-hidden="true" />
+          <Plus size={13} />
         </button>
       </div>
 
-      {/* Chrome Navigation & Pill Omnibox Toolbar */}
-      <div
-        className="px-2.5 py-2 border-b flex items-center gap-1.5 sm:gap-2 shrink-0 relative"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={goBack}
-            disabled={!canGoBack}
-            aria-label="Proxy Back"
-            title="Back"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed hover:bg-black/6 dark:hover:bg-white/10 transition-colors"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          </button>
+      {/* Omniline */}
+      <div className="uv-omni">
+        <button
+          type="button"
+          className="uv-btn"
+          onClick={goBack}
+          disabled={!canGoBack}
+          aria-label="Back"
+          title="Back"
+        >
+          <ArrowLeft size={14} />
+        </button>
+        <button
+          type="button"
+          className="uv-btn"
+          onClick={goForward}
+          disabled={!canGoForward}
+          aria-label="Forward"
+          title="Forward"
+        >
+          <ArrowRight size={14} />
+        </button>
+        <button
+          type="button"
+          className="uv-btn"
+          onClick={() => {
+            if (activeTab.viewMode === 'browser' && activeUrl) {
+              updateTab(activeTab.id, (tab) => ({ ...tab, reloadTick: tab.reloadTick + 1 }));
+            } else if (activeTab.viewMode === 'results' && activeTab.searchData) {
+              runSearchOrUrl(activeTab.searchData.query, activeTab.id);
+            }
+          }}
+          disabled={activeTab.viewMode === 'ntp'}
+          aria-label="Reload page"
+          title="Reload"
+        >
+          <RotateCw size={13} />
+        </button>
 
-          <button
-            type="button"
-            onClick={goForward}
-            disabled={!canGoForward}
-            aria-label="Proxy Forward"
-            title="Forward"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed hover:bg-black/6 dark:hover:bg-white/10 transition-colors"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab.viewMode === 'browser' && activeUrl) {
-                updateTab(activeTab.id, (tab) => ({ ...tab, reloadTick: tab.reloadTick + 1 }));
-              } else if (activeTab.viewMode === 'results' && activeTab.searchData) {
-                runSearchOrUrl(activeTab.searchData.query, activeTab.id);
-              }
-            }}
-            disabled={activeTab.viewMode === 'ntp'}
-            aria-label="Reload proxied page"
-            title="Reload"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed hover:bg-black/6 dark:hover:bg-white/10 transition-colors"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <RotateCw
-              className={`w-3.5 h-3.5 ${activeTab.searching ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={goHome}
-            aria-label="Home (New Tab)"
-            title="Home"
-            className="hidden sm:inline-flex w-8 h-8 rounded-full items-center justify-center cursor-pointer hover:bg-black/6 dark:hover:bg-white/10 transition-colors"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Home className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Chrome Material You Rounded Omnibox */}
-        <form onSubmit={handleOmniboxSubmit} className="flex-1 min-w-0">
-          <div
-            className="h-9 px-3 rounded-full border flex items-center gap-2 focus-within:ring-2 focus-within:ring-[var(--accent)] transition-shadow"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'transparent',
-            }}
-          >
-            <span
-              className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                color: activeTab.viewMode === 'browser' ? '#16a34a' : 'var(--text-muted)',
-              }}
-              title={activeTab.viewMode === 'browser' ? 'Server-side Proxied Connection' : 'Search'}
-            >
-              {activeTab.viewMode === 'browser' ? (
-                <Lock className="w-3 h-3" aria-hidden="true" />
-              ) : (
-                <Search className="w-3 h-3" aria-hidden="true" />
-              )}
-            </span>
-
-            <label htmlFor="proxy-omnibox" className="sr-only">
-              Search query or URL
-            </label>
-            <input
-              id="proxy-omnibox"
-              type="text"
-              value={activeTab.omnibox}
-              onChange={(e) =>
-                updateTab(activeTab.id, (tab) => ({ ...tab, omnibox: e.target.value }))
-              }
-              placeholder="Search Google or type a URL (e.g. en.wikipedia.org)"
-              className="w-full bg-transparent text-xs sm:text-sm outline-none min-w-0"
-              style={{ color: 'var(--text-primary)' }}
-            />
-
-            {activeTab.viewMode === 'browser' && activeUrl && (
-              <button
-                type="button"
-                onClick={toggleBookmark}
-                aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this tab'}
-                title={isBookmarked ? 'Remove bookmark' : 'Bookmark this tab'}
-                className="w-6 h-6 rounded-full inline-flex items-center justify-center hover:bg-black/8 dark:hover:bg-white/10 shrink-0 cursor-pointer"
-                style={{ color: isBookmarked ? 'var(--accent)' : 'var(--text-muted)' }}
-              >
-                <Star
-                  className="w-3.5 h-3.5"
-                  fill={isBookmarked ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
-              </button>
+        <form onSubmit={handleOmniboxSubmit} className="uv-field">
+          <span className="uv-lock" data-secure={engine.name === 'ultraviolet'}>
+            {activeTab.viewMode === 'browser' ? (
+              <RingMark size={12} />
+            ) : (
+              <Search size={12} />
             )}
-          </div>
+          </span>
+          <label htmlFor="proxy-omnibox" className="sr-only">
+            Search or enter an address
+          </label>
+          <input
+            id="proxy-omnibox"
+            className="uv-input"
+            type="text"
+            value={activeTab.omnibox}
+            onChange={(event) =>
+              updateTab(activeTab.id, (tab) => ({ ...tab, omnibox: event.target.value }))
+            }
+            placeholder={
+              CLIENT_RELAY_ENABLED ? 'Enter any address' : 'Search the web or enter an address'
+            }
+            spellCheck={false}
+            autoComplete="off"
+          />
+          {activeTab.viewMode === 'browser' && activeUrl && (
+            <button
+              type="button"
+              className="uv-btn"
+              onClick={toggleBookmark}
+              style={{ width: 24, height: 24 }}
+              aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+              title={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+            >
+              <Star
+                size={12}
+                fill={isBookmarked ? 'currentColor' : 'none'}
+                style={{ color: isBookmarked ? '#f7c96b' : undefined }}
+              />
+            </button>
+          )}
         </form>
 
-        {/* Chrome Right Action Cluster */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
-            aria-label={isFullscreen ? 'Exit Proxy Fullscreen' : 'Fullscreen Proxy Viewport'}
-            title={isFullscreen ? 'Exit Expand' : 'Expand Chrome'}
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer hover:bg-black/6 dark:hover:bg-white/10"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <Maximize2 className="w-4 h-4" aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMenuOpen((o) => !o)}
-            aria-expanded={menuOpen}
-            aria-label="Chrome Menu"
-            title="Customize and control browser"
-            className="w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer hover:bg-black/6 dark:hover:bg-white/10"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <MoreVertical className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        {/* Chrome 3-Dot Overflow Menu */}
-        {menuOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setMenuOpen(false)}
-              aria-hidden="true"
-            />
-            <div
-              role="menu"
-              aria-label="Chrome Menu"
-              className="absolute right-2.5 top-12 z-50 w-56 p-1.5 rounded-xl border shadow-xl"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  openNewTab();
-                  setMenuOpen(false);
-                }}
-                className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer flex items-center justify-between"
-              >
-                <span>New tab</span>
-                <span style={{ color: 'var(--text-muted)' }}>Ctrl+T</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setShowBookmarksBar((b) => !b);
-                  setMenuOpen(false);
-                }}
-                className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer flex items-center justify-between"
-              >
-                <span>{showBookmarksBar ? 'Hide bookmarks bar' : 'Show bookmarks bar'}</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  goHome();
-                  setMenuOpen(false);
-                }}
-                className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-              >
-                Return to New Tab Page
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeTab(activeTab.id);
-                  setMenuOpen(false);
-                }}
-                className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
-              >
-                Close current tab
-              </button>
-            </div>
-          </>
-        )}
+        <button
+          type="button"
+          className="uv-btn"
+          onClick={goHome}
+          aria-label="New tab page"
+          title="Start"
+        >
+          <Home size={14} />
+        </button>
       </div>
 
-      {/* Chrome Bookmarks Bar (shown only when user has saved bookmarks) */}
       {showBookmarksBar && bookmarks.length > 0 && (
-        <div
-          className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto shrink-0"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          {bookmarks.map((bm) => (
+        <div className="uv-bookmarks">
+          {bookmarks.map((bookmark) => (
             <button
-              key={bm.url}
+              key={bookmark.url}
               type="button"
-              onClick={() => openInProxy(bm.url)}
-              className="px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
-              style={{ color: 'var(--text-secondary)' }}
+              className="uv-bookmark"
+              onClick={() => openInProxy(bookmark.url)}
             >
-              <SiteFavicon url={bm.url} size={13} />
-              <span>{bm.label}</span>
+              <SiteFavicon url={bookmark.url} size={12} />
+              <span>{bookmark.label}</span>
             </button>
           ))}
         </div>
       )}
 
-      {/* Chrome Top Progress Indicator */}
       {(activeTab.searching || iframeLoading) && (
-        <div
-          className="h-0.5 w-full overflow-hidden shrink-0"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-          role="progressbar"
-          aria-label="Loading page"
-        >
-          <div
-            className="h-full w-1/2 animate-pulse"
-            style={{ backgroundColor: 'var(--accent)' }}
-          />
+        <div className="uv-progress" role="progressbar" aria-label="Loading page">
+          <i />
         </div>
       )}
 
-      {/* Search / Network Error Alert */}
       {activeTab.searchError && (
-        <div
-          role="alert"
-          className="mx-4 mt-4 p-3.5 rounded-xl border text-xs sm:text-sm"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: '#dc2626',
-            color: '#dc2626',
-          }}
-        >
+        <div className="uv-alert" role="alert">
           {activeTab.searchError}
         </div>
       )}
 
-      {/* Tab Content Area */}
+      {/* Menu / engine panel */}
+      {menuOpen && (
+        <div className="absolute right-3 top-11 z-50 w-[264px] rounded-xl border border-white/10 bg-[#0d0d16] p-2 shadow-2xl">
+          <p className="uv-mono px-2 pb-1 pt-0.5 text-[9px] uppercase tracking-[.18em] text-[#7d7890]">
+            Engine
+          </p>
+          <div className="rounded-lg border border-white/8 bg-white/4 px-2.5 py-2">
+            <p className="flex items-center gap-2 text-[12px] font-semibold text-[#eee9fa]">
+              <RingMark size={12} />
+              {ENGINE_LABEL[engine.name]}
+            </p>
+            <p className="mt-1 text-[10.5px] leading-relaxed text-[#8f8aa4]">{engine.detail}</p>
+            {engine.name === 'ultraviolet' && engineSession && (
+              <p className="uv-mono mt-1 truncate text-[9.5px] text-[#6f6a82]" title={engineSession.wispUrl}>
+                {engineSession.wispUrl}
+              </p>
+            )}
+          </div>
+
+          <div className="mt-1.5">
+            <button
+              type="button"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] text-[#c3bed3] hover:bg-white/6"
+              onClick={() => {
+                openNewTab();
+                setMenuOpen(false);
+              }}
+            >
+              <span>New tab</span>
+              <Plus size={12} />
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] text-[#c3bed3] hover:bg-white/6"
+              onClick={() => {
+                setShowBookmarksBar((value) => !value);
+                setMenuOpen(false);
+              }}
+            >
+              <span>{showBookmarksBar ? 'Hide bookmarks bar' : 'Show bookmarks bar'}</span>
+              <Boxes size={12} />
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[11.5px] text-[#c3bed3] hover:bg-white/6"
+              onClick={() => {
+                closeTab(activeTab.id);
+                setMenuOpen(false);
+              }}
+            >
+              <span>Close current tab</span>
+              <X size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {menuOpen && (
+        <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+      )}
+
+      {/* Viewport */}
       {activeTab.viewMode === 'browser' && activeUrl ? (
-        <div className="flex-1 min-h-0 flex flex-col bg-white">
+        <div className="uv-viewport">
           <iframe
-            key={`${activeTab.id}-${activeUrl}-${activeTab.reloadTick}`}
-            title="Proxied Web Viewport"
-            {...(CLIENT_RELAY_ENABLED
-              ? relayDocument && relayDocument.url === activeUrl
-                ? relayDocument.embedUrl
-                  ? { src: relayDocument.embedUrl }
-                  : { srcDoc: relayDocument.html }
-                : {}
-              : { src: apiUrl(`/api/proxy?url=${encodeURIComponent(activeUrl)}`) })}
+            key={`${activeTab.id}-${activeUrl}-${activeTab.reloadTick}-${pageEngine}`}
+            title="Proxied page"
+            {...frameSource}
             onLoad={() => setIframeLoading(false)}
-            allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen; clipboard-read; clipboard-write"
             allowFullScreen
-            className="w-full flex-1 border-0"
-            sandbox={
-              CLIENT_RELAY_ENABLED && relayDocument?.embedUrl
-                ? undefined
-                : 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-modals'
-            }
+            className="uv-frame"
+            sandbox={frameSandbox}
           />
         </div>
       ) : activeTab.viewMode === 'results' && activeTab.searchData ? (
-        /* Google-Style SERP Layout */
-        <div className="flex-1 overflow-y-auto" data-testid="proxy-results">
-          <div
-            className="px-6 py-2.5 border-b flex items-center justify-between gap-4 text-xs"
-            style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
-          >
-            <div className="flex items-center gap-5">
-              <span
-                className="font-semibold pb-1 border-b-2"
-                style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
-              >
-                All
-              </span>
-              {activeUrl && (
-                <button
-                  type="button"
-                  onClick={() => updateTab(activeTab.id, (t) => ({ ...t, viewMode: 'browser' }))}
-                  className="hover:underline cursor-pointer"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Open Viewport ({getHostnameLabel(activeUrl)})
-                </button>
-              )}
-            </div>
+        <div className="uv-results" data-testid="proxy-results">
+          <div className="uv-results-head">
             <span>
-              {activeTab.searchData.results.length} results for &ldquo;{activeTab.searchData.query}&rdquo; via{' '}
+              {activeTab.searchData.results.length} results for{' '}
+              <b className="text-[#e6e1f4]">&ldquo;{activeTab.searchData.query}&rdquo;</b> via{' '}
               {activeTab.searchData.engine}
             </span>
+            {activeUrl && (
+              <button
+                type="button"
+                className="uv-badge uv-mono"
+                onClick={() => updateTab(activeTab.id, (tab) => ({ ...tab, viewMode: 'browser' }))}
+              >
+                <ArrowUpRight size={11} /> Open {getHostnameLabel(activeUrl)}
+              </button>
+            )}
           </div>
 
-          <div className="max-w-3xl px-6 py-5 space-y-6">
+          <div className="uv-results-list">
             {activeTab.searchData.results.length === 0 ? (
-              <div
-                className="p-8 rounded-2xl border text-center"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              >
-                <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  Your search did not return any results.
-                </p>
-                <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Try a simpler keyword or enter a domain directly (for example: en.wikipedia.org).
-                </p>
+              <div className="uv-empty">
+                Nothing came back for that search. Try fewer words, or enter a domain such as
+                en.wikipedia.org.
               </div>
             ) : (
-              activeTab.searchData.results.map((item: SearchResult, idx: number) => (
-                <article key={`${item.url}-${idx}`} className="group">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
-                      style={{
-                        backgroundColor: 'var(--bg-subtle)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      aria-hidden="true"
-                    >
-                      <SiteFavicon url={item.url} size={16} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                        {getHostnameLabel(item.url)}
-                      </p>
-                      <p className="text-[11px] font-mono-tabular truncate" style={{ color: 'var(--text-muted)' }}>
-                        {item.displayUrl}
-                      </p>
-                    </div>
+              activeTab.searchData.results.map((item: SearchResult, index: number) => (
+                <article key={`${item.url}-${index}`} className="uv-result">
+                  <div className="uv-result-src">
+                    <SiteFavicon url={item.url} size={13} />
+                    <span>{getHostnameLabel(item.url)}</span>
+                    <i>{item.displayUrl}</i>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openInProxy(item.url)}
-                    className="mt-1.5 text-left text-lg font-medium hover:underline cursor-pointer block"
-                    style={{ color: '#1a73e8' }}
+                  <a
+                    href={item.url}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openInProxy(item.url);
+                    }}
                   >
                     {item.title}
-                  </button>
-
-                  <p className="mt-1 text-sm leading-relaxed line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
-                    {item.snippet}
-                  </p>
+                    <ArrowUpRight size={12} style={{ color: '#f7c96b', flex: '0 0 auto' }} />
+                  </a>
+                  <p>{item.snippet}</p>
                 </article>
               ))
             )}
           </div>
         </div>
       ) : (
-        /* Chrome New Tab Page */
-        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 py-10">
-          {/* 4-Color Google-Styled Brand Wordmark */}
-          <h1
-            aria-label="Umbreons Search"
-            className="text-4xl sm:text-5xl font-bold tracking-tight select-none mb-7"
-          >
-            <span style={{ color: '#4285F4' }}>U</span>
-            <span style={{ color: '#EA4335' }}>m</span>
-            <span style={{ color: '#FBBC05' }}>b</span>
-            <span style={{ color: '#4285F4' }}>r</span>
-            <span style={{ color: '#34A853' }}>e</span>
-            <span style={{ color: '#EA4335' }}>o</span>
-            <span style={{ color: '#4285F4' }}>n</span>
-            <span style={{ color: '#34A853' }}>s</span>
-          </h1>
+        <div className="uv-ntp">
+          <div className="uv-ntp-inner">
+            <div className="uv-hero">
+              <RingMark size={38} />
+              <h1>
+                The <em>Umbreon</em> console
+              </h1>
+              <p className="uv-mono">Ultraviolet · any address, one window</p>
+            </div>
 
-          {/* Centered Chrome New Tab Search Bar */}
-          <form onSubmit={handleNtpSubmit} className="w-full max-w-xl">
-            <div
-              className="h-12 px-4 rounded-full border flex items-center gap-3 shadow-sm hover:shadow-md focus-within:shadow-md transition-shadow"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+            <form onSubmit={handleNtpSubmit} className="uv-cta">
+              <Search size={15} style={{ color: '#8f8aa4', flex: '0 0 auto' }} />
               <label htmlFor="chrome-ntp-search" className="sr-only">
-                Search the web or type a URL
+                Search or enter an address
               </label>
               <input
                 id="chrome-ntp-search"
                 type="text"
                 value={ntpQuery}
-                onChange={(e) => setNtpQuery(e.target.value)}
+                onChange={(event) => setNtpQuery(event.target.value)}
                 placeholder={
                   CLIENT_RELAY_ENABLED
-                    ? 'Type a site address (e.g. en.wikipedia.org)'
-                    : 'Search the web or type a URL'
+                    ? 'Type an address, e.g. en.wikipedia.org'
+                    : 'Search the web or type an address'
                 }
-                className="w-full bg-transparent text-sm outline-none"
-                style={{ color: 'var(--text-primary)' }}
+                spellCheck={false}
+                autoComplete="off"
               />
-              <button
-                type="submit"
-                disabled={activeTab.searching}
-                className="px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0 disabled:opacity-60"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-contrast)',
-                }}
-              >
-                {activeTab.searching ? 'Searching...' : 'Search'}
+              <button type="submit" disabled={activeTab.searching}>
+                {activeTab.searching ? 'Searching' : 'Go'}
               </button>
-            </div>
-          </form>
+            </form>
 
-          {/* User-saved Quick Shortcut Tiles (only when user bookmarks exist) */}
-          {bookmarks.length > 0 && (
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3 w-full max-w-xl">
-              {bookmarks.slice(0, 5).map((bm, i) => (
+            <div className="uv-chips">
+              {(bookmarks.length > 0
+                ? bookmarks.slice(0, 6)
+                : [
+                    { label: 'Wikipedia', url: 'https://en.wikipedia.org' },
+                    { label: 'YouTube', url: 'https://www.youtube.com' },
+                    { label: 'Reddit', url: 'https://www.reddit.com' },
+                  ]
+              ).map((shortcut) => (
                 <button
-                  key={bm.url}
+                  key={shortcut.url}
                   type="button"
-                  onClick={() => openInProxy(bm.url)}
-                  className="w-24 p-3 rounded-xl flex flex-col items-center gap-2.5 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer transition-colors"
+                  className="uv-chip"
+                  onClick={() => openInProxy(shortcut.url)}
                 >
-                  <span
-                    className="w-11 h-11 rounded-full flex items-center justify-center text-white text-sm font-bold shadow-sm"
-                    style={{ backgroundColor: SHORTCUT_COLORS[i % SHORTCUT_COLORS.length] }}
-                  >
-                    {bm.label.slice(0, 1)}
-                  </span>
-                  <span
-                    className="text-xs font-medium truncate w-full text-center"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {bm.label}
-                  </span>
+                  <SiteFavicon url={shortcut.url} size={12} />
+                  {shortcut.label}
                 </button>
               ))}
             </div>
-          )}
+
+            <div className="uv-grid">
+              <div className="uv-card">
+                <h2>Engine</h2>
+                <b className="flex items-center gap-1.5">
+                  {engine.name === 'starting' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <RingMark size={12} />
+                  )}
+                  {ENGINE_LABEL[engine.name]}
+                </b>
+                <span>{engine.detail}</span>
+              </div>
+              <div className="uv-card">
+                <h2>Tabs</h2>
+                <b>{tabs.length} open</b>
+                <span>{bookmarks.length} bookmarked · every tab keeps its own history</span>
+              </div>
+              <div className="uv-card">
+                <h2>Privacy</h2>
+                <b className="flex items-center gap-1.5">
+                  <Wand2 size={12} style={{ color: '#f7c96b' }} /> Origin masked
+                </b>
+                <span>Pages see the proxy address, and the transport is TLS end to end.</span>
+              </div>
+            </div>
+
+            <div className="uv-card">
+              <h2>Transport</h2>
+              <span style={{ marginTop: 0 }}>
+                Ultraviolet tunnels through a Wisp server. The default is{' '}
+                <span className="uv-mono">{defaultWispUrl()}</span>; point the console at another one
+                to roam.
+              </span>
+              <div className="uv-transport">
+                <input
+                  type="text"
+                  value={wispDraft}
+                  onChange={(event) => setWispDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') applyWisp();
+                  }}
+                  placeholder={defaultWispUrl()}
+                  spellCheck={false}
+                  aria-label="Wisp transport address"
+                />
+                <button type="button" onClick={applyWisp}>
+                  Apply
+                </button>
+              </div>
+            </div>
+
+            <div className="uv-foot">
+              <Globe size={11} />
+              <span>Tabs, bookmarks and history are local to this browser.</span>
+            </div>
+          </div>
         </div>
       )}
     </section>

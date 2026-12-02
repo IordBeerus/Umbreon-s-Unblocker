@@ -10,9 +10,11 @@ owner-only upload pipeline.
   built-in titles (Prism Drift, 2048 Classic, Void Mines, Orbit Snake, Brick Breaker, Hexa Memory,
   TCG Card Shop Simulator), plus the [gn-math](https://github.com/gn-math) HTML and cover catalogs
   fetched server-side and cached for 30 minutes.
-- **Proxy browser** — `/api/proxy` fetches a page, validates and rewrites its markup (links, forms, CSS
-  `url()`, `srcset`, meta referrer) and streams it into the window, so relative sub-resources keep
-  routing back through the proxy.
+- **Proxy browser** — the console runs [Ultraviolet](https://github.com/titaniumnetwork-dev/Ultraviolet):
+  a service worker intercepts every request a proxied page makes and tunnels it through Wisp, so pages
+  load with their own scripts, styles and XHR instead of being rewritten by this server. When the browser
+  cannot host a service worker (or no transport answers) it falls back to `/api/proxy`, which rewrites
+  markup (links, forms, CSS `url()`, `srcset`, meta referrer) and streams it into the window.
 - **Search** — `/api/search` parses DuckDuckGo's HTML endpoint with a Bing fallback, and `/api/proxy`
   swaps Google's homepage and search results for consent-free rendered versions.
 - **YouTube** — watch pages are re-rendered with `youtube-nocookie` embeds; home, search, shorts and
@@ -78,12 +80,39 @@ directory and the `/api/*` rewrite, so the proxy, search, favicon, games and exp
 Vercel's Node functions cap request and response bodies at 4.5 MB and have a per-plan execution timeout, so
 the largest proxied media and the 600 MB upload path are not a good fit there.
 
+#### Proxy engine
+
+The proxy window is an Ultraviolet console (`src/components/ProxyBrowserView.tsx`, styled by its own
+`uv-` sheet). `vite.config.ts` serves the Ultraviolet bundle, its bare-mux worker and the Epoxy transport
+from `/uv/` in development and emits them into every build, read out of `node_modules` rather than
+committed (`scripts/ultraviolet-files.mjs`). Ultraviolet rewrites pages to load its client from this
+origin, so it must be served from here.
+
+A service worker cannot fetch anything by itself, so the page needs a transport:
+
+| Host | Engine | Why |
+| --- | --- | --- |
+| `npm run dev` · `npm start` (this Express server) | Ultraviolet over Wisp at `/wisp/` | `server.local.ts` mounts `@mercuryworkshop/wisp-js` on the same HTTP server |
+| Static site with `VITE_API_BASE` | `/api/proxy` | No server of its own to run a transport, so the API fetches the page |
+| Single file, or static site without an API | Public CORS relay | No service worker (`file://`) and no API host |
+
+`src/utils/ultraviolet.ts` probes the transport with a WebSocket handshake before registering anything,
+so a host without one keeps using the fallback instead of handing back a broken worker. The console
+shows which engine is live and accepts another Wisp address (kept in `localStorage`) for a build served
+from a static host. Versions are pinned to the pairs the transport interface expects:
+Ultraviolet 3 with bare-mux 2 and Epoxy 2 (Epoxy 3 speaks the newer `proxy-transports` interface).
+
+YouTube keeps its own route: Ultraviolet loads YouTube's app shell but its feed stays empty, so a
+watch/shorts/`youtu.be` address plays through the `youtube-nocookie` player and browse/search pages are
+served by `/api/proxy` (or the relayed grid on a static build).
+
 #### Single file
 
 `npm run build:single` writes `umbreons-arcade.html`: the JS, CSS and cover art inlined into one file that
 runs straight from disk (`file://`), from a USB stick, or from any static host, with no build step and no
 side assets. It is the same static build as GitHub Pages: built-in games, the gn-math catalog and the proxy
-window all work without a server.
+window all work without a server. Ultraviolet cannot run there — a `file://` document cannot register a
+service worker — so the console reports the relay engine and its pages come through the public relays.
 
 With no `VITE_API_BASE`, the proxy window relays pages through public CORS proxies
 (`proxy.corsfix.com`, `api.allorigins.win`) instead of `/api/proxy`, renders the answer with `srcDoc` and a
@@ -173,6 +202,7 @@ The owner identity is hardcoded in two places — update both to transfer owners
 | `GET /api/games/cover-search` · `GET /api/uploads/cover/:file` · `GET /api/gnmath/cover/:file` | Cover discovery and delivery |
 | `GET /api/search` | DuckDuckGo HTML with a Bing fallback, or a direct URL |
 | `ALL /api/proxy` | Rewriting proxy (also renders Google and YouTube pages) |
+| `WS /wisp/` | Wisp transport for the Ultraviolet console (`server.local.ts`, not on serverless) |
 | `GET /api/favicon` | Cached favicon proxy for the shell |
 | `GET /api/export/site.zip` | Owner-only source archive download |
 

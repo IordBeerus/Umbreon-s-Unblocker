@@ -189,7 +189,7 @@ function youTubeHost(url: URL): boolean {
  */
 const PUBLIC_PLAYER_URL = 'https://iordbeerus.github.io/Umbreon-s-Unblocker/player.html';
 
-function youTubePlayerUrl(videoId: string): string {
+export function youTubePlayerUrl(videoId: string): string {
   const params = 'autoplay=1&rel=0&modestbranding=1';
   const embed = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params}`;
 

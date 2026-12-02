@@ -2,7 +2,52 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+import {ultravioletFiles} from './scripts/ultraviolet-files.mjs';
+
+/**
+ * Serves the Ultraviolet proxy from /uv/ in development and emits it into the build.
+ *
+ * These are large vendor bundles read straight out of node_modules. They have to live on
+ * this origin for the service worker to control them, and keeping them out of public/
+ * keeps them out of version control while still shipping with every build.
+ */
+function ultravioletAssets(): Plugin {
+  let files: ReturnType<typeof ultravioletFiles> = [];
+  const load = () => {
+    if (files.length === 0) files = ultravioletFiles();
+    return files;
+  };
+
+  return {
+    name: 'umbreon-ultraviolet',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url || '').split('?')[0];
+        const match = load().find((file) => pathname === `/uv/${file.name}`);
+        if (!match) {
+          next();
+          return;
+        }
+        res.setHeader(
+          'Content-Type',
+          pathname.endsWith('.js') || pathname.endsWith('.mjs')
+            ? 'application/javascript; charset=utf-8'
+            : 'application/octet-stream'
+        );
+        // A cached copy of an older Ultraviolet/bare-mux pair would talk a different transport
+        // protocol than the service worker, so always hand the browser the current one.
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(match.body);
+      });
+    },
+    generateBundle() {
+      for (const file of load()) {
+        this.emitFile({type: 'asset', fileName: `uv/${file.name}`, source: file.body});
+      }
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
@@ -12,6 +57,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      ultravioletAssets(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

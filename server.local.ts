@@ -1,5 +1,6 @@
 import path from 'node:path';
 import express from 'express';
+import { server as wisp } from '@mercuryworkshop/wisp-js/server';
 import { extractProxyTargetFromReferer } from './src/server/proxyUtils';
 import { app } from './server';
 
@@ -17,7 +18,9 @@ async function startServer() {
       req.path.startsWith('/api/') ||
       req.path.startsWith('/@') ||
       req.path.startsWith('/node_modules/') ||
-      req.path.startsWith('/__vite');
+      req.path.startsWith('/__vite') ||
+      req.path.startsWith('/uv/') ||
+      req.path.startsWith('/wisp');
     if (refTarget && !isInternalPath) {
       try {
         const abs = new URL(req.originalUrl, refTarget).toString();
@@ -97,6 +100,18 @@ export class ErrorOverlay {}
   });
   httpServer.requestTimeout = 0;
   httpServer.headersTimeout = 120_000;
+
+  // Ultraviolet tunnels every proxied request through a Wisp server. Serving one from the
+  // same origin means the browser proxy needs no third-party host. Static deployments
+  // (GitHub Pages) have no server, so there the app falls back to its API proxy/relay.
+  httpServer.on('upgrade', (req, socket, head) => {
+    const target = req.url || '';
+    if (!target.startsWith('/wisp')) {
+      socket.destroy();
+      return;
+    }
+    wisp.routeRequest(req, socket, head);
+  });
 }
 
 void startServer();
